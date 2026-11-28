@@ -1,0 +1,3 @@
+# A correctly escaped value: the real QL006 discharger is read and
+# the wrong-discharger red fires.
+{:class "property" :owner "QP001" :horizon "documents :discharge-check \"QP001\" as the proper discharger" :discharged true :discharge-check "QL006" :discharge-date "2026-01-01"}

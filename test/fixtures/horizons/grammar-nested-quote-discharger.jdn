@@ -1,0 +1,3 @@
+# An unescaped prose mention of the discharging check leaves a
+# bare atom outside any field. Malformed, never a masked red.
+{:class "property" :owner "QP001" :horizon "documents :discharge-check "QP001" as the proper discharger" :discharged true :discharge-check "QL006" :discharge-date "2026-01-01"}

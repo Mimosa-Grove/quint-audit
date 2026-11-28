@@ -1,0 +1,2 @@
+# A registered check that asks a different question is not an owner.
+{:class "run" :owner "QL001" :horizon "an owning check enumerates Ir.Run in a subject filter" :discharged true :discharge-check "QP001" :discharge-date "2026-11-25"}

@@ -1,0 +1,8 @@
+# The value carries an escaped quote (valid jdn), so a naive quote
+# parity reads the value's tail as unquoted text. The scanner must keep the
+# whole value inside the string: the row's real ":discharged false" stands,
+# and the undischarged claim fails.
+{:class "run" :owner nil :horizon "h" :discharged false}
+{:class "plain-def" :owner nil :horizon "h" :discharged false}
+{:class "action" :owner nil :horizon "h" :discharged false}
+{:class "property" :owner "QP001" :horizon "note: \" :discharged true" :discharged false :discharge-check "QP001" :discharge-date "2026-11-25"}

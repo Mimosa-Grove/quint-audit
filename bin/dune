@@ -2,3 +2,7 @@
  (name quint_audit_cli)
  (public_name quint-audit)
  (libraries quint_audit cmdliner))
+
+(executable
+ (name horizon_lint)
+ (libraries quint_audit cmdliner))

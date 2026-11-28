@@ -1,0 +1,8 @@
+An example execution:
+
+[State 0] { tick: 0 }
+
+[violation] Found an issue (99ms at 40 traces/second).
+Use --verbosity=3 to show executions.
+Use --seed=0x4486aa3c4f732769 --backend=rust to reproduce.
+error: Invariant violated

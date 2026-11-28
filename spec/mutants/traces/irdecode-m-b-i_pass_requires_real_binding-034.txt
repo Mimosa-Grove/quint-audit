@@ -1,0 +1,9 @@
+An example execution:
+
+[State 0] { tick: 0 }
+
+[violation] Found an issue (113ms at 35 traces/second).
+  ❌ i_pass_requires_real_binding
+Use --verbosity=3 to show executions.
+Use --seed=0x34778b77aa4ca32d --backend=rust to reproduce.
+error: Invariant violated

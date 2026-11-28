@@ -1,0 +1,3 @@
+# The grammar's positive case: one quoted value carries every field-shaped
+# substring (escaped), and every real field is authoritative and exact.
+{:class "property" :owner "QP001" :horizon "lists :class \"run\" :owner \"QP001\" :discharged true as examples" :discharged true :discharge-check "QP001" :discharge-date "2026-01-01"}

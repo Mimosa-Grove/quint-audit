@@ -1,0 +1,2 @@
+# A2-7: a second row on one line is rejected, never silently dropped.
+{:class "run" :owner nil :horizon "an owning check enumerates Ir.Run in a subject filter" :discharged false} {:class "plain-def" :owner nil :horizon "an owning check enumerates Ir.PlainDef in a subject filter" :discharged false}

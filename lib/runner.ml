@@ -104,6 +104,22 @@ let failure_markers =
     "error: Runtime error";
   ]
 
+(* The 0.34 observation-outcome lines: a reached driven observation, the
+   unreached driven observation (rc nonzero, the QL004 red), and the
+   auto-checked observation warning line (rc 0). The `[ok]` summary stays
+   the success summary; the warning line is an observation outcome, never a
+   success summary. *)
+let observed_marker = "[observed] Observed "
+let not_observed_marker = "[not observed] No trace reached "
+let observation_warning_marker =
+  "[warning] No violation found, but no trace reached "
+
+let observation_of_text text =
+  if contains text not_observed_marker then Run_disc.Not_reached
+  else if contains text observation_warning_marker then Run_disc.Not_reached
+  else if contains text observed_marker then Run_disc.Observed
+  else Run_disc.Obs_none
+
 let output_text (inv : invocation) =
   inv.outcome.Quint_parse.stdout ^ inv.outcome.Quint_parse.stderr
 
@@ -123,6 +139,8 @@ let facts_of_outcome (o : Quint_parse.outcome) =
       List.exists (contains combined) failure_markers
       || has_qnt_error combined;
     empty_output = String.trim combined = "";
+    observation = observation_of_text combined;
+    auto_inv_fail = contains combined "Invariant violated";
   }
 
 let run_invocation ~quint ~args ~pins =
@@ -155,10 +173,23 @@ let run_witnesses ~quint ~spec_path ~module_name ~pins ~witnesses =
   in
   run_invocation ~quint ~args ~pins
 
-let run_init ~quint ~spec_path ~module_name ~pins ~verbosity =
+(* The 0.34 observation drive: `--observation=<name>` at verbosity 2, one
+   candidate per invocation (a reached observation stops the run, so a
+   batched drive would undercount every later candidate). The
+   `Observations:` block is parsed by [parse_observation_counts]. *)
+let run_observation ~quint ~spec_path ~module_name ~pins ~name =
+  let args =
+    base_args ~spec_path ~module_name ~pins ~verbosity:2
+      ~max_steps:pins.max_steps ~max_samples:pins.max_samples
+    @ [ "--observation=" ^ name ]
+  in
+  run_invocation ~quint ~args ~pins
+
+let run_init ~quint ~spec_path ~module_name ~pins ~verbosity ~no_invariant =
   let args =
     base_args ~spec_path ~module_name ~pins ~verbosity ~max_steps:0
       ~max_samples:1
+    @ (if no_invariant then [ "--no-invariant" ] else [])
   in
   run_invocation ~quint ~args ~pins
 
@@ -207,6 +238,65 @@ let parse_witness_line line =
 
 let parse_witness_counts text =
   String.split_on_char '\n' text |> List.filter_map parse_witness_line
+
+(* "<name> was observed in <n> trace(s) out of <m> explored (p%)" - the 0.34
+   `Observations:` block line, the same shape as the witness-count line with
+   the observed verb. *)
+let parse_observation_line line =
+  match find_sub line " was observed in " with
+  | None -> None
+  | Some i ->
+      let name = String.sub line 0 i in
+      let rest =
+        String.sub line (i + String.length " was observed in ")
+          (String.length line - i - String.length " was observed in ")
+      in
+      (match split_ws rest with
+      | n :: _trace :: _out :: _of :: m :: _ -> (
+          match (int_of_string_opt n, int_of_string_opt m) with
+          | Some n, Some m -> Some (name, n, m)
+          | _ -> None)
+      | _ -> None)
+
+let parse_observation_counts text =
+  String.split_on_char '\n' text |> List.filter_map parse_observation_line
+
+(* The violated-invariant names of a 0.34 auto-check failure: the `\xe2\x9d\x8c
+   <name>` lines a `[violation] Found an issue` block prints. The fact is
+   owned by the driven checks (QL010), never by the init classifier. *)
+let violated_invariant_line = "\xe2\x9d\x8c "
+
+let violated_invariant_names text =
+  String.split_on_char '\n' text
+  |> List.filter_map (fun line ->
+      let trimmed = String.trim line in
+      if String.starts_with ~prefix:violated_invariant_line trimmed then
+        Some (String.sub trimmed 4 (String.length trimmed - 4))
+      else None)
+
+(* The invariants quint's own auto-check evaluated on a passing run, from its
+   `Checked invariants: <a, b>` summary line (0.34 and later). The line is
+   absent when nothing was checked, so an empty list is the absence of the
+   question, not a failed parse. *)
+let checked_invariants_line = "Checked invariants:"
+
+let checked_invariant_names text =
+  let names =
+    String.split_on_char '\n' text
+    |> List.filter_map (fun line ->
+        let trimmed = String.trim line in
+        if String.starts_with ~prefix:checked_invariants_line trimmed then
+          Some
+            (String.sub trimmed (String.length checked_invariants_line)
+               (String.length trimmed - String.length checked_invariants_line))
+        else None)
+  in
+  match names with
+  | [] -> []
+  | rest :: _ ->
+      String.split_on_char ',' rest
+      |> List.map String.trim
+      |> List.filter (fun name -> name <> "")
 
 (* A state header is a line starting with "[State <n>]"; the state body may be
    on the same line or on following lines (a record is printed multi-line). *)

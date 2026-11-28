@@ -1,0 +1,2 @@
+# Any owner-nil row fails the debt clock, not only the tracked classes.
+{:class "futureClass" :owner nil :horizon "an owning check asks the class the property question" :discharged false}

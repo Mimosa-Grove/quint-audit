@@ -8,7 +8,7 @@
 {:invariant "i_sound_false" :spec "qcalc.qnt" :cell "qcalc i_sound_false: const-false is false everywhere"}
 {:invariant "i_refuse_unknown" :spec "qcalc.qnt" :cell "qcalc i_refuse_unknown: a spine is never a pass"}
 {:invariant "i_eq_identity" :spec "qcalc.qnt" :cell "qcalc i_eq_identity: eq(P,P) is const-true"}
-{:invariant "i_total" :spec "rundisc.qnt" :cell "rundisc i_total: 48-fact table"}
+{:invariant "i_total" :spec "rundisc.qnt" :cell "rundisc i_total: 288-fact table (the full domain)"}
 {:invariant "i_passed_requires_proof" :spec "rundisc.qnt" :cell "rundisc i_passed_requires_proof / i_failed_requires_proof / i_no_verdict / i_timeout: three-state invariants over the fact domain"}
 {:invariant "i_failed_requires_proof" :spec "rundisc.qnt" :cell "rundisc i_passed_requires_proof / i_failed_requires_proof / i_no_verdict / i_timeout: three-state invariants over the fact domain"}
 {:invariant "i_no_verdict" :spec "rundisc.qnt" :cell "rundisc i_passed_requires_proof / i_failed_requires_proof / i_no_verdict / i_timeout: three-state invariants over the fact domain"}
@@ -38,3 +38,22 @@
 {:invariant "i_source_map_contract" :spec "irdecode.qnt" :cell "irdecode i_source_map_contract: the eight source-map invariants"}
 {:invariant "i_decl_kind_report_contract" :spec "irdecode.qnt" :cell "irdecode i_decl_kind_report_contract: the declaration and report-health invariants"}
 {:invariant "i_contract" :spec "irdecode.qnt" :cell "irdecode i_contract: both composites"}
+{:invariant "i_void_is_a_fail" :spec "qcalc.qnt" :cell "qcalc i_void_is_a_fail: a constant body is a fail that exits 1"}
+{:invariant "i_new_kinds_are_subjects" :spec "qcalc.qnt" :cell "qcalc i_new_kinds_are_subjects: nullary invariant and observation"}
+{:invariant "i_no_non_property_subject" :spec "qcalc.qnt" :cell "irdecode i_census_is_subject / i_new_qualifiers_are_property_subjects / i_admission_requires_nullary / i_no_non_property_subject: the census"}
+{:invariant "i_admission_requires_nullary" :spec "qcalc.qnt" :cell "irdecode i_census_is_subject / i_new_qualifiers_are_property_subjects / i_admission_requires_nullary / i_no_non_property_subject: the census"}
+{:invariant "i_plain_val_forms_admitted" :spec "qcalc.qnt" :cell "qcalc i_plain_val_forms_admitted / i_coverage_exemption_is_admission: the val forms at any arity"}
+{:invariant "i_coverage_exemption_is_admission" :spec "qcalc.qnt" :cell "qcalc i_plain_val_forms_admitted / i_coverage_exemption_is_admission: the val forms at any arity"}
+{:invariant "i_drive_keyed_on_version" :spec "rundisc.qnt" :cell "rundisc i_drive_keyed_on_version: the at-least version keying"}
+{:invariant "i_ql004_red_is_a_finding" :spec "rundisc.qnt" :cell "rundisc i_ql004_red_is_a_finding: a zero witness count exits 1"}
+{:invariant "i_observation_rc_keyed" :spec "rundisc.qnt" :cell "rundisc i_observation_rc_keyed / i_observation_verdict_rc_keyed / i_warning_no_violation_passes / i_autoinv_never_init_false: the 0.34 observation and auto-check shapes"}
+{:invariant "i_warning_no_violation_passes" :spec "rundisc.qnt" :cell "rundisc i_observation_rc_keyed / i_observation_verdict_rc_keyed / i_warning_no_violation_passes / i_autoinv_never_init_false: the 0.34 observation and auto-check shapes"}
+{:invariant "i_observation_verdict_rc_keyed" :spec "rundisc.qnt" :cell "rundisc i_observation_rc_keyed / i_observation_verdict_rc_keyed / i_warning_no_violation_passes / i_autoinv_never_init_false: the 0.34 observation and auto-check shapes"}
+{:invariant "i_autoinv_never_init_false" :spec "rundisc.qnt" :cell "rundisc i_observation_rc_keyed / i_observation_verdict_rc_keyed / i_warning_no_violation_passes / i_autoinv_never_init_false: the 0.34 observation and auto-check shapes"}
+{:invariant "i_new_qualifiers_are_property_subjects" :spec "irdecode.qnt" :cell "irdecode i_census_is_subject / i_new_qualifiers_are_property_subjects / i_admission_requires_nullary / i_no_non_property_subject: the census"}
+{:invariant "i_unchecked_qualifier_requires_coverage" :spec "irdecode.qnt" :cell "irdecode i_unchecked_qualifier_requires_coverage: an unknown qualifier is a row"}
+{:invariant "i_every_uncheckable_decl_requires_coverage" :spec "irdecode.qnt" :cell "irdecode i_every_uncheckable_decl_requires_coverage / i_coverage_only_for_unknown: the implemented rows and the owed set"}
+{:invariant "i_gated_parameterised_requires_coverage" :spec "irdecode.qnt" :cell "irdecode i_gated_parameterised_requires_coverage: the gated rows"}
+{:invariant "i_unowned_qualifier_requires_coverage" :spec "irdecode.qnt" :cell "irdecode i_unowned_qualifier_requires_coverage: run, plain def, action"}
+{:invariant "i_coverage_only_for_unknown" :spec "irdecode.qnt" :cell "irdecode i_every_uncheckable_decl_requires_coverage / i_coverage_only_for_unknown: the implemented rows and the owed set"}
+{:invariant "i_property_qualifier_is_checked" :spec "irdecode.qnt" :cell "irdecode i_property_qualifier_is_checked: the exemption is the admission"}

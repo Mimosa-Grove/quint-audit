@@ -1,0 +1,4 @@
+# H4, the pass case: a retired class, owned by the check that asks the
+# property question, discharged with the discharging check and date in the
+# row itself. The row fails nothing; only the absent live rows fail.
+{:class "property" :owner "QP001" :horizon "an owning check asks the class the property question" :discharged true :discharge-check "QP001" :discharge-date "2026-11-25"}

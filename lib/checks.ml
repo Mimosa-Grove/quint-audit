@@ -36,7 +36,8 @@ let source_of ctx node =
    test lives in [Ir] so the report's scoped status uses the same predicate. *)
 let is_entry_module ctx = Ir.is_entry_module ctx.program ctx.module_
 
-let decl_finding ctx check severity (d : Ir.declaration) message suggestion =
+let decl_finding ?(owner = None) ctx check severity (d : Ir.declaration) message
+    suggestion =
   {
     Finding.check;
     severity;
@@ -45,6 +46,7 @@ let decl_finding ctx check severity (d : Ir.declaration) message suggestion =
     location = d.Ir.decl_span;
     message;
     suggestion;
+    owner;
   }
 
 let expr_finding ctx check severity (e : Ir.expr) message suggestion =
@@ -56,6 +58,7 @@ let expr_finding ctx check severity (e : Ir.expr) message suggestion =
     location = span_or_module ctx (Ir.expr_id e);
     message;
     suggestion;
+    owner = None;
   }
 
 let node_finding ctx check severity node message suggestion =
@@ -67,6 +70,7 @@ let node_finding ctx check severity node message suggestion =
     location = span_or_module ctx node;
     message;
     suggestion;
+    owner = None;
   }
 
 let module_finding ctx check severity message suggestion =
@@ -78,6 +82,7 @@ let module_finding ctx check severity message suggestion =
     location = ctx.module_.Ir.module_span;
     message;
     suggestion;
+    owner = None;
   }
 
 let rec iter_expr f (e : Ir.expr) =
@@ -109,17 +114,7 @@ let actions ctx =
    parameterised Temporal, and a pure def whose parameters are unused are
    reported like their nullary forms. *)
 let parameter_referenced (d : Ir.declaration) =
-  d.Ir.params <> []
-  && (match d.Ir.body with
-      | None -> false
-      | Some body ->
-          let refs = Symbols.referenced body in
-          List.exists
-            (fun (p : Ir.param) ->
-              List.exists
-                (fun (name, _) -> String.equal name p.Ir.param_name)
-                refs.Symbols.refs)
-            d.Ir.params)
+  Coverage_rows.reads_a_parameter d
 
 (* A declaration is a QL006
    subject only when it is a proposition. A tautology claim is meaningful about
@@ -165,7 +160,14 @@ let is_proposition_subject (d : Ir.declaration) =
 (* The QL006 reporting subjects. Pure declarations are subjects like a plain
    `val`; a parameterised pure def whose parameter is
    referenced is a function, not a property - its param is not a state reading
-   and it never serves as an invariant subject. The subject set is narrowed to
+   and it never serves as an invariant subject. A parameterised `invariant` or
+   `observation` stays a QL006 subject: the declaration is ill-typed upstream
+   (QNT200) and reachable only from parse IR, and the non-triviality question
+   still applies to it (the reading recorded in spec/README.md's disposition
+   map: "QL006 keeps firing on it"). That admission is QL006's own: the QP001
+   subject set ([check_literal_false_property]) and the QP005 coverage rows
+   keep the reads-a-parameter exclusion, because they ask the property
+   question, not the non-triviality question. The subject set is narrowed to
    propositions: a declaration that is neither bool-typed
    nor proposition-shaped is a constant, not an invariant. *)
 let vals ctx =
@@ -176,6 +178,7 @@ let vals ctx =
       match d.Ir.qualifier with
       | Some (Ir.Val | Ir.PureVal) -> true
       | Some Ir.PureDef -> not (parameter_referenced d)
+      | Some (Ir.Invariant | Ir.Observation) -> true
       | _ -> false)
 
 let is_variant (e : Ir.expr) =
@@ -903,7 +906,8 @@ let check_literal_false_property ctx =
         &&
         match d.Ir.qualifier with
         | Some (Ir.Val | Ir.Temporal | Ir.PureVal) -> true
-        | Some Ir.PureDef -> not (parameter_referenced d)
+        | Some (Ir.PureDef | Ir.Invariant | Ir.Observation) ->
+            not (parameter_referenced d)
         | _ -> false
       in
       if not is_property then []
@@ -984,34 +988,36 @@ let check_state_reading_pure_def ctx =
           else hits)
     pure_declarations
 
-(* The declaration-level counterpart: a declaration kind outside the
-   measured set is carried as a non-subject and its coverage gap is stated as
-   an info note. It is never counted as a reporting subject. *)
-let check_unmodelled_declarations ctx =
+(* The coverage rows: every declaration no property check asks is
+    disclosed as an [info] row under the neutral QP005 label with [owner]
+    null - the row claims no ownership. The class rules and row texts live
+    in [Coverage_rows], the single source. *)
+let check_coverage_rows ctx =
   List.filter_map
     (fun (d : Ir.declaration) ->
-      match d.Ir.kind with
-      | Ir.NonSubject (Ir.Unmodelled { kind }) ->
+      match Coverage_rows.coverage_class d with
+      | None -> None
+      | Some classified ->
           Some
-            (decl_finding ctx Finding.QP002 Finding.Info d
-               (Printf.sprintf
-                  "unmodelled declaration kind %S; state reads may be \
-                   incomplete" kind)
-               None)
-      | _ -> None)
+            (decl_finding ~owner:None ctx Finding.QP005 Finding.Info d
+               (Coverage_rows.row_message d classified)
+               None))
     ctx.module_.Ir.declarations
 
+(* The coverage rows live in [Coverage_rows]: every declaration no
+   property check asks is disclosed there, under the neutral QP005 label,
+   including the never-seen declaration kinds this check used to carry. *)
 let run_ir_checks ctx =
   Finding.sort
     (List.concat
        [
-         check_thin_actions ctx;
-         check_enums_over_strings ctx;
-         check_record_grouping ctx;
-         check_non_trivial_invariants ctx;
-         check_var_per_action ctx;
-         check_step_complete ctx;
-         check_literal_false_property ctx;
-         check_unmodelled_declarations ctx;
-         check_state_reading_pure_def ctx;
+          check_thin_actions ctx;
+          check_enums_over_strings ctx;
+          check_record_grouping ctx;
+          check_non_trivial_invariants ctx;
+          check_var_per_action ctx;
+          check_step_complete ctx;
+          check_literal_false_property ctx;
+          check_state_reading_pure_def ctx;
+          check_coverage_rows ctx;
        ])

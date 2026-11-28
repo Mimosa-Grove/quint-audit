@@ -1,0 +1,19 @@
+An example execution:
+
+[State 0]
+{
+  facts:
+    {
+      emptyOutput: true,
+      failureSummary: true,
+      rc: "zero",
+      successSummary: true,
+      timedOut: false
+    }
+}
+
+[violation] Found an issue (51ms at 78 traces/second).
+  ❌ i_ts_pass_not_evidence
+Use --verbosity=3 to show executions.
+Use --seed=0x38c3df82c1b5505a --backend=rust to reproduce.
+error: Invariant violated

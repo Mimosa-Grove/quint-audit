@@ -1,0 +1,3 @@
+# A2-7: trailing junk after the closing brace is rejected, never silently
+# ignored.
+{:class "run" :owner nil :horizon "an owning check enumerates Ir.Run in a subject filter" :discharged false} junk

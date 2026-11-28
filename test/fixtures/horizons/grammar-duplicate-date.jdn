@@ -1,0 +1,3 @@
+# A valid :discharge-date followed by an invalid duplicate is
+# malformed, so the invalid second value cannot hide.
+{:class "property" :owner "QP001" :horizon "a plain horizon text" :discharged true :discharge-check "QP001" :discharge-date "2026-01-01" :discharge-date "2026-13-45"}

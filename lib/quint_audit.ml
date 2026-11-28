@@ -5,8 +5,11 @@
     Licence: AGPLv3 - see LICENSE. *)
 
 module Analysis = Analysis
+module Check_registry = Check_registry
 module Checks = Checks
+module Coverage_rows = Coverage_rows
 module Finding = Finding
+module Horizons = Horizons
 module Ir = Ir
 module Ir_decode = Ir_decode
 module Ir_facts = Ir_facts

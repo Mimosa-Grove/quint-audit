@@ -35,7 +35,88 @@ module qcalc {
   pure def CLASS_UNKNOWN: str = "unknown"
 
   pure def DECISION_PASS: str = "pass"
-  pure def DECISION_REFUSE: str = "refuse"
+
+  // The two non-pass dispositions, kept distinct because they carry different
+  // consequences: a constant body is a QP001 fail (the audit exits 1 on it);
+  // a body the calculus cannot classify is a QP001 coverage row, an `info`
+  // note that never affects the exit code.
+  pure def DECISION_FAIL: str = "fail"
+  pure def DECISION_COVERAGE: str = "coverage"
+
+  // ---- the QP001 property-subject admission ----------------------------
+  //
+  // A declaration is a QP001 subject when its qualifier names a property and
+  // its class's admission rule holds: the gated qualifiers (plain `pure
+  // def`, `invariant`, `observation`) are admitted only when nullary (a
+  // parameterised one is a function, not a property); the plain val forms
+  // are admitted at any arity (`AnyArityQuals` below). Quint 0.34.0 added
+  // two property qualifiers, `invariant` and `observation`; both are state
+  // predicates admitted with the gated class. This section is the contract
+  // for that admission.
+  pure def QUAL_VAL: str = "val"
+  pure def QUAL_PUREVAL: str = "pureval"
+  pure def QUAL_PUREDEF: str = "puredef"
+  pure def QUAL_TEMPORAL: str = "temporal"
+  pure def QUAL_INVARIANT: str = "invariant"
+  pure def QUAL_OBSERVATION: str = "observation"
+  pure def QUAL_ACTION: str = "action"
+  pure def QUAL_RUN: str = "run"
+  pure def QUAL_PLAIN: str = "def"
+
+  pure def PropertyQuals: Set[str] =
+    Set(QUAL_VAL, QUAL_PUREVAL, QUAL_PUREDEF, QUAL_TEMPORAL,
+        QUAL_INVARIANT, QUAL_OBSERVATION)
+
+  pure def NewQuals: Set[str] = Set(QUAL_INVARIANT, QUAL_OBSERVATION)
+
+  // These qualifiers are admitted only when nullary: the check reads a
+  // property body, and a parameter makes the declaration a function. The plain
+  // val forms are the QP001 subjects whatever their arity (the
+  // implementation's property set predates the parameter rule);
+  // `AnyArityQuals` names that class so the rule has a row, not only a
+  // comment.
+  pure def NullaryRequired: Set[str] =
+    Set(QUAL_PUREDEF, QUAL_INVARIANT, QUAL_OBSERVATION)
+
+  pure def AnyArityQuals: Set[str] = Set(QUAL_VAL, QUAL_PUREVAL, QUAL_TEMPORAL)
+
+  // nullary: no parameter is read by the body (the implementation's
+  // `parameter_referenced` guard). A declaration that reads a parameter is a
+  // function, not a property.
+  type SubjectCase = { qualifier: str, nullary: bool }
+
+  pure def subjectCase(k: int): SubjectCase = {
+    qualifier:
+      if (k / 2 == 0) QUAL_VAL
+      else if (k / 2 == 1) QUAL_PUREVAL
+      else if (k / 2 == 2) QUAL_PUREDEF
+      else if (k / 2 == 3) QUAL_TEMPORAL
+      else if (k / 2 == 4) QUAL_INVARIANT
+      else if (k / 2 == 5) QUAL_OBSERVATION
+      else if (k / 2 == 6) QUAL_ACTION
+      else QUAL_RUN,
+    nullary: (k % 2) == 0
+  }
+
+  pure def SubjectUniverse: Set[SubjectCase] = 0.to(15).map(k => subjectCase(k))
+
+  pure def propertyQualifier(q: str): bool = q.in(PropertyQuals)
+
+  pure def admittedAsProperty(k: SubjectCase): bool =
+    propertyQualifier(k.qualifier)
+    and (if (k.qualifier.in(NullaryRequired)) k.nullary else true)
+
+  // The composed shape with irdecode's coverage exemption. A def carrying a
+  // known property qualifier is exempt from irdecode's coverage row on the
+  // premise that a check applies to it (spec/irdecode.qnt
+  // `i_property_qualifier_is_checked`). For the plain val forms that check is
+  // QP001 and nothing else, so the exemption is sound only while they are
+  // admitted at any arity: a denied admission would leave the declaration
+  // neither checked nor covered - the silent class the coverage contract forbids. This set is
+  // the exemption class as it concerns this calculus; the gated qualifiers are
+  // owned by their own checks and are outside the row's scope.
+  pure def coverageExempt(k: SubjectCase): bool =
+    propertyQualifier(k.qualifier) and k.qualifier.in(AnyArityQuals)
 
   // atoms: "lit" carries its value in lit; "var" is a leaf named name;
   // "spine" marks an unmodelled expression spine - the refusal marker.
@@ -184,10 +265,18 @@ module qcalc {
       else CLASS_VARIES
     }
 
-  // downstream decision: only a varying body passes; every constant and every
-  // refusal is a QP001 finding (the refusal/pass discipline)
-  pure def decision(b: Body): str =
-    if (classify(b) == CLASS_VARIES) DECISION_PASS else DECISION_REFUSE
+  // downstream decision: only a varying body passes. A constant body is a
+  // QP001 fail; an unclassifiable body is a QP001 coverage row - never a pass
+  // and never a fail (the fail-versus-coverage split of QP001
+  // row, ../README.md). `exitOf` states each disposition's exit-code
+  // consequence: a fail exits 1, and neither a pass nor a coverage row does.
+  pure def disposition(b: Body): str =
+    if (classify(b) == CLASS_VARIES) DECISION_PASS
+    else if (classify(b) == CLASS_UNKNOWN) DECISION_COVERAGE
+    else DECISION_FAIL
+
+  pure def exitOf(d: str): int =
+    if (d == DECISION_FAIL) 1 else 0
 
   // the bounded verification domain: a representative pool of bodies
   // covering every contract shape (tautologies, contradictions, varying
@@ -242,6 +331,12 @@ module qcalc {
   // every state regardless of the walk
   var body: Body
 
+  // A state-reading witness for QL004: the model state is inside its own
+  // domain, true in every state, so the sampled witness count equals the
+  // sampled trace count. The equality against `true` keeps the body a
+  // proposition without making it a literal comparison.
+  val witness_body_domain = body.in(Pool) == true
+
   action init = all {
     nondet b = Pool.oneOf()
     body' = b
@@ -269,11 +364,38 @@ module qcalc {
   run r_neq_identity_false = all { body' = b_neq_ident }.expect(classify(body) == CLASS_CONST_FALSE)
   run r_spine_unknown = all { body' = b_spine_and }.expect(classify(body) == CLASS_UNKNOWN)
   run r_spine_eq_unknown = all { body' = b_spine_eq }.expect(classify(body) == CLASS_UNKNOWN)
-  run r_spine_refused = all { body' = b_spine_and }.expect(decision(body) == DECISION_REFUSE)
+  run r_spine_refused = all { body' = b_spine_and }.expect(
+    and { disposition(body) == DECISION_COVERAGE,
+          exitOf(disposition(body)) == 0 })
   run r_sound_true_all_assignments = all { body' = b_or_not }.expect(
     allSubsets(varKeysBody(body)).forall(a => evalBody(body, a)))
   run r_sound_false_all_assignments = all { body' = b_and_not }.expect(
     allSubsets(varKeysBody(body)).forall(a => not(evalBody(body, a))))
+  // the 0.34 property-subject admission
+  run r_invariant_is_property_subject = all { body' = b_or_xy }.expect(
+    admittedAsProperty({ qualifier: QUAL_INVARIANT, nullary: true }))
+  run r_observation_is_property_subject = all { body' = b_or_xy }.expect(
+    admittedAsProperty({ qualifier: QUAL_OBSERVATION, nullary: true }))
+  run r_parameterised_observation_not_subject = all { body' = b_or_xy }.expect(
+    not(admittedAsProperty({ qualifier: QUAL_OBSERVATION, nullary: false })))
+  run r_action_not_property_subject = all { body' = b_or_xy }.expect(
+    not(admittedAsProperty({ qualifier: QUAL_ACTION, nullary: true })))
+  // the plain val forms are admitted at any arity - the rows `SubjectUniverse`
+  // carries for them, and no cell read before the admission rule
+  run r_parameterised_val_is_property_subject = all { body' = b_or_xy }.expect(
+    admittedAsProperty({ qualifier: QUAL_VAL, nullary: false }))
+  run r_parameterised_pureval_is_property_subject = all { body' = b_or_xy }.expect(
+    admittedAsProperty({ qualifier: QUAL_PUREVAL, nullary: false }))
+  run r_parameterised_temporal_is_property_subject = all { body' = b_or_xy }.expect(
+    admittedAsProperty({ qualifier: QUAL_TEMPORAL, nullary: false }))
+  // the QP001 fail-versus-coverage split: a void property is a fail (exit 1)
+  // and a refusal is a coverage row (exit 0), never the other way round
+  run r_void_true_is_a_fail = all { body' = b_or_true }.expect(
+    and { disposition(body) == DECISION_FAIL, exitOf(disposition(body)) == 1 })
+  run r_void_false_is_a_fail = all { body' = b_and_not }.expect(
+    and { disposition(body) == DECISION_FAIL, exitOf(disposition(body)) == 1 })
+  run r_varying_body_passes = all { body' = b_or_xy }.expect(
+    and { disposition(body) == DECISION_PASS, exitOf(disposition(body)) == 0 })
 
   // the contract invariants (I-*), pool-quantified so every state of every
   // bounded run checks every pool body. Verified bounded via `quint run`;
@@ -295,10 +417,19 @@ module qcalc {
     implies(classify(b) == CLASS_CONST_FALSE,
       allSubsets(varKeysBody(b)).forall(a => not(evalBody(b, a)))))
 
-  // I-REFUSE-UNKNOWN: unknown is a refusal - never a pass (a spine-bearing
-  // or unclassifiable body never reaches the pass lane)
+  // I-VOID-IS-A-FAIL: a constant body (a void property) is a QP001 fail, and
+  // by itself sends the audit to exit 1 - never an exit-0 coverage row
+  val i_void_is_a_fail = Pool.forall(b =>
+    implies(classify(b).in(Set(CLASS_CONST_TRUE, CLASS_CONST_FALSE)),
+      and { disposition(b) == DECISION_FAIL, exitOf(disposition(b)) == 1 }))
+
+  // I-REFUSE-UNKNOWN: an unclassifiable body is a QP001 coverage row - an
+  // `info` note, never a fail and never a pass, and by itself never affects
+  // the exit code (the other half of the void/fail-versus-coverage split)
   val i_refuse_unknown = Pool.forall(b =>
-    implies(or(bodySpine(b), classify(b) == CLASS_UNKNOWN), decision(b) == DECISION_REFUSE))
+    implies(or(bodySpine(b), classify(b) == CLASS_UNKNOWN),
+      and { disposition(b) == DECISION_COVERAGE,
+            exitOf(disposition(b)) == 0 }))
 
   // I-EQ-IDENTITY: eq over canonically identical subtrees is const-true;
   // eq over distinct subtrees is varies
@@ -311,4 +442,35 @@ module qcalc {
         and { b.op == OP_EQ, b.l != b.r, spineModelled(b) },
         classify(b) == CLASS_VARIES)
     })
+
+  // I-NEW-KINDS-ARE-SUBJECTS: a nullary `invariant` or `observation` is a
+  // QP001 subject - the 0.34 kinds are admitted, never silently skipped
+  val i_new_kinds_are_subjects = SubjectUniverse.forall(k =>
+    implies(and { k.qualifier.in(NewQuals), k.nullary }, admittedAsProperty(k)))
+
+  // I-NO-NON-PROPERTY-SUBJECT: an action, run or plain def is never a QP001
+  // subject
+  val i_no_non_property_subject = SubjectUniverse.forall(k =>
+    implies(not(propertyQualifier(k.qualifier)), not(admittedAsProperty(k))))
+
+  // I-ADMISSION-REQUIRES-NULLARY: an admitted pure def, invariant or
+  // observation reads no parameter (its body is not a function over one)
+  val i_admission_requires_nullary = SubjectUniverse.forall(k =>
+    implies(and { admittedAsProperty(k), k.qualifier.in(NullaryRequired) },
+            k.nullary))
+
+  // I-PLAIN-VAL-FORMS-ADMITTED: every plain val form - nullary or
+  // parameterised - is an admitted QP001 subject. A narrowing by arity would
+  // drop a parameterised val from the audit, and composed with irdecode's
+  // coverage exemption (I-COVERAGE-EXEMPTION-IS-ADMISSION) it would leave the
+  // declaration neither checked nor covered.
+  val i_plain_val_forms_admitted = SubjectUniverse.forall(k =>
+    implies(k.qualifier.in(AnyArityQuals), admittedAsProperty(k)))
+
+  // I-COVERAGE-EXEMPTION-IS-ADMISSION: the coverage exemption's class is
+  // inside the QP001 admission class. Green by construction on the base spec
+  // (the exemption is scoped to the arity-free qualifiers); its teeth are the
+  // qcalc-m-g mutant, which gates the plain val forms by arity.
+  val i_coverage_exemption_is_admission = SubjectUniverse.forall(k =>
+    implies(coverageExempt(k), admittedAsProperty(k)))
 }

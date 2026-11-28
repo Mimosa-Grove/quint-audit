@@ -1,0 +1,10 @@
+# The coverage-horizon registry: one row per class the coverage contract
+# discloses without an owning property check. The horizon lint
+# (quint-audit-horizons) fails while a row survives with :owner nil and an
+# undischarged horizon - the red is the debt record, not a test skip.
+# A row is retired only when an owning check exists (a check that asks the
+# class the property question) and the horizon is discharged with
+# the discharging check and date in the row itself.
+{:class "run" :owner nil :horizon "an owning check enumerates Ir.Run in a subject filter" :discharged false}
+{:class "plain-def" :owner nil :horizon "an owning check enumerates Ir.PlainDef in a subject filter" :discharged false}
+{:class "action" :owner nil :horizon "an owning check asks the action qualifier the property question" :discharged false}

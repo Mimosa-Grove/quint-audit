@@ -1,0 +1,3 @@
+# The grammar: every field name carries exactly one value. :owner followed
+# by another field name is malformed.
+{:class "property" :owner :horizon "h" :discharged true}

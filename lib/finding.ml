@@ -21,6 +21,7 @@ type check_id =
   | QL011
   | QP001
   | QP002
+  | QP005
   | QP003
   | QP004
 
@@ -34,12 +35,13 @@ type finding = {
   location : Ir.span;
   message : string;
   suggestion : string option;
+  owner : string option;  (* the check that owns the class, on a coverage row; null when none does *)
 }
 
 let all_checks =
   [
     QL001; QL002; QL003; QL004; QL005; QL006; QL007; QL008; QL009; QL010;
-    QL011; QP001; QP002;
+    QL011; QP001; QP002; QP005;
   ]
 
 let string_of_check = function
@@ -56,6 +58,7 @@ let string_of_check = function
   | QL011 -> "QL011"
   | QP001 -> "QP001"
   | QP002 -> "QP002"
+  | QP005 -> "QP005"
   | QP003 -> "QP003"
   | QP004 -> "QP004"
 
@@ -73,11 +76,12 @@ let check_name = function
   | QL011 -> "no counterexample after acts"
   | QP001 -> "literal-false property"
   | QP002 -> "state-reading pure def"
+  | QP005 -> "coverage rows"
   | QP003 -> "forward reference"
   | QP004 -> "out-of-module declaration"
 
 let check_mode = function
-  | QL001 | QL002 | QL003 | QL006 | QL008 | QL009 | QP001 | QP002 | QP003 -> Ir
+  | QL001 | QL002 | QL003 | QL006 | QL008 | QL009 | QP001 | QP002 | QP003 | QP005 -> Ir
   | QL004 | QL007 -> Ir_run
   | QL010 | QL011 -> Run
   | QL005 -> Heur

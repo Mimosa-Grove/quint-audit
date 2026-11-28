@@ -1,0 +1,4 @@
+# An UNESCAPED `:owner "QP001"` inside the horizon
+# value closes the value early and leaves a bare atom outside any field.
+# Malformed, never a false pass.
+{:class "property" :horizon "mentions :owner "QP001" inside its horizon text" :owner nil :discharged true :discharge-check "QP001" :discharge-date "2026-01-01"}

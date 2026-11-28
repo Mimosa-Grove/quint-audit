@@ -1,0 +1,9 @@
+An example execution:
+
+[State 0] { tick: 0 }
+
+[violation] Found an issue (115ms at 35 traces/second).
+  ❌ i_marker_is_not_a_binding
+Use --verbosity=3 to show executions.
+Use --seed=0xe6f9c50c20a74b6 --backend=rust to reproduce.
+error: Invariant violated

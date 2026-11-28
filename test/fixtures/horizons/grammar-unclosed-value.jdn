@@ -1,0 +1,2 @@
+# The grammar: an unclosed quoted value is malformed (fail closed).
+{:class "property" :owner "QP001" :horizon "h :discharged true}

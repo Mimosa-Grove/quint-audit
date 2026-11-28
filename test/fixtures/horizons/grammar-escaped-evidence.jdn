@@ -1,0 +1,3 @@
+# A correctly escaped value: the mention is value text, the row
+# carries no real evidence fields, and the lint fails it.
+{:class "property" :owner "QP001" :horizon "documents :discharge-check \"QP001\" as evidence" :discharged true}

@@ -78,12 +78,22 @@ let count_severity severity findings =
 let make ?(run_mode = false) ?run_pins ~spec_path ~quint_version ~ir_sha256
     ~parse_ms ~mode ~threshold (program : Ir.program) findings =
   let emitted = List.length findings in
+  let computed = findings in
   let findings = Finding.normalise findings in
   let modules =
     List.map
       (fun (m : Ir.module_) ->
+        (* A module's verdict is what that module's own unit observed, so the
+           per-module partition is taken over the findings as the checks
+           emitted them and deduplicated within the module only. The
+           report-wide key omits the module (one definition is reachable
+           through more than one import path), so partitioning the normalised
+           list would strip the losing module's row and read as a pass. *)
         let own =
-          List.filter (fun f -> f.Finding.module_name = m.Ir.module_name) findings
+          Finding.normalise
+            (List.filter
+               (fun f -> f.Finding.module_name = m.Ir.module_name)
+               computed)
         in
         { module_ = m; own; entry = Ir.is_entry_module program m })
       program.Ir.modules
@@ -128,7 +138,7 @@ let span_json (s : Ir.span) =
     ]
 
 let finding_json (f : Finding.finding) =
-  `Assoc
+  let base =
     [
       ("check", `String (Finding.string_of_check f.Finding.check));
       ("severity", `String (Finding.string_of_severity f.Finding.severity));
@@ -140,6 +150,14 @@ let finding_json (f : Finding.finding) =
       ( "suggestion",
         match f.Finding.suggestion with None -> `Null | Some s -> `String s );
     ]
+  in
+  (* A coverage row carries its owner: the check that owns the class, or
+     null when none does (the ownership rule). Other findings claim no class. *)
+  match f.Finding.check with
+  | Finding.QP005 ->
+      `Assoc
+        (base @ [ ("owner", match f.Finding.owner with None -> `Null | Some o -> `String o) ])
+  | _ -> `Assoc base
 
 let source_groups findings =
   (* findings arrive sorted by source, so equal sources are adjacent. *)
@@ -240,19 +258,25 @@ let fail_glyph = "\xe2\x9c\x97"
 let own_for check findings =
   List.filter (fun f -> f.Finding.check = check) findings
 
-let info_text own =
+let info_text check own =
   let infos = List.filter (fun f -> f.Finding.severity = Finding.Info) own in
   if infos = [] then ""
   else
-    Printf.sprintf "i %d: %s" (List.length infos)
-      (String.concat "; "
-         (List.map (fun (f : Finding.finding) -> f.Finding.message) infos))
+    (* A coverage row names its declaration in the JSON; the human row
+       aggregates so the table stays one line per check. *)
+    if check = Finding.QP005 then
+      Printf.sprintf "i %d: %d coverage row(s), see JSON for the declarations"
+        (List.length infos) (List.length infos)
+    else
+      Printf.sprintf "i %d: %s" (List.length infos)
+        (String.concat "; "
+           (List.map (fun (f : Finding.finding) -> f.Finding.message) infos))
 
 let detail_for check status own =
   let scoped = own_for check own in
   let count severity = count_severity severity scoped in
   let with_info base =
-    match info_text scoped with "" -> base | text -> base ^ "; " ^ text
+    match info_text check scoped with "" -> base | text -> base ^ "; " ^ text
   in
   match status with
   | Skipped -> skip_reason check
@@ -261,7 +285,7 @@ let detail_for check status own =
          rendered here, not only its count, so the terminal says what the
          JSON says, and the same text rides on a Warn or Fail
          row too - every row that has an Info finding states it. *)
-      (match info_text scoped with "" -> pass_glyph | text -> text)
+      (match info_text check scoped with "" -> pass_glyph | text -> text)
   | Warn ->
       let n = count Finding.Warn + count Finding.Fail in
       with_info (Printf.sprintf "%s %d issue(s)" warn_glyph n)
@@ -286,7 +310,7 @@ let render_rows skipped entry buffer module_findings =
     [ Finding.QL001; Finding.QL002; Finding.QL003; Finding.QL004; Finding.QL005; Finding.QL006 ];
   render_section "Runtime"
     [ Finding.QL007; Finding.QL008; Finding.QL009; Finding.QL010; Finding.QL011 ];
-  render_section "Differentiator checks" [ Finding.QP001; Finding.QP002 ]
+  render_section "Differentiator checks" [ Finding.QP001; Finding.QP002; Finding.QP005 ]
 
 let position_text (p : Ir.position) =
   Printf.sprintf "%d:%d" (p.Ir.line + 1) (p.Ir.column + 1)

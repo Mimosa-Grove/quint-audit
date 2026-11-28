@@ -1,0 +1,9 @@
+An example execution:
+
+[State 0] { tick: 0 }
+
+[violation] Found an issue (105ms at 38 traces/second).
+  ❌ i_gated_parameterised_requires_coverage
+Use --verbosity=3 to show executions.
+Use --seed=0xf54e4c000eeb10e4 --backend=rust to reproduce.
+error: Invariant violated

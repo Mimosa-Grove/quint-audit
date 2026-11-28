@@ -1,0 +1,2 @@
+# A discharge claim with no evidence - the discharging check is missing.
+{:class "property" :owner "QP001" :horizon "an owning check asks the class the property question" :discharged true}

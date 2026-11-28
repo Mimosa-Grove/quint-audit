@@ -5,6 +5,20 @@ on:
   pull_request:
 
 jobs:
+  # The coverage-horizon debt clock: red by design while the three debt rows
+  # (`run`, `plain-def`, `action`) live. The lint's rc 1 is the debt record -
+  # a row retires only when an owning check exists and its horizon is
+  # discharged with evidence in the registry.
+  coverage-horizons:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.3"
+      - run: opam install . --deps-only --with-test
+      - run: opam exec -- dune build
+      - run: opam exec -- dune exec bin/horizon_lint.exe
   build:
     runs-on: ubuntu-latest
     steps:
@@ -15,10 +29,24 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
+      # Runtime dependency: quint, two pinned versions. The suite resolves
+      # `quint` from PATH and its 15 version-gated cells skip below 0.34, so
+      # CI runs the suite TWICE - 0.34.0 first on PATH (227 run, 0 skips),
+      # then 0.33.1 (212 run, 15 skips). The pins move by a recorded
+      # commit, never silence.
       - run: npm install -g @informalsystems/quint@0.33.1
+      - run: npm install --prefix "$HOME/quint034" @informalsystems/quint@0.34.0
+      - run: test "$("$HOME/quint034/node_modules/.bin/quint" --version)" = "0.34.0"
+      - run: test "$(quint --version)" = "0.33.1"
       - name: Install dependencies
         run: opam install . --deps-only --with-test
       - name: Build
         run: opam exec -- dune build
-      - name: Test
-        run: opam exec -- dune runtest
+      - name: Test (quint 0.34.0 - 227 run, 0 skips)
+        run: |
+          PATH="$HOME/quint034/node_modules/.bin:$PATH" opam exec -- dune runtest --force > /tmp/suite-034.log 2>&1
+          grep -q "227 tests" /tmp/suite-034.log
+      - name: Test (quint 0.33.1 - 212 run, 15 skips)
+        run: |
+          opam exec -- dune runtest --force > /tmp/suite-033.log 2>&1
+          grep -q "212 tests" /tmp/suite-033.log

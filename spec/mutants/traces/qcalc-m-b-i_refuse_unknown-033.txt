@@ -1,0 +1,26 @@
+An example execution:
+
+[State 0]
+{
+  body:
+    {
+      l:
+        {
+          l: { kind: "lit", lit: false, name: "" },
+          op: "wrap",
+          r: { kind: "lit", lit: false, name: "" }
+        },
+      op: "and",
+      r:
+        {
+          l: { kind: "var", lit: false, name: "x" },
+          op: "wrap",
+          r: { kind: "lit", lit: false, name: "" }
+        }
+    }
+}
+
+[violation] Found an issue (106ms at 38 traces/second).
+Use --verbosity=3 to show executions.
+Use --seed=0xb2f675a1c3f08e88 --backend=rust to reproduce.
+error: Invariant violated

@@ -1,0 +1,2 @@
+# A discharge claim without an owner is incoherent.
+{:class "property" :owner nil :horizon "an owning check asks the class the property question" :discharged true}

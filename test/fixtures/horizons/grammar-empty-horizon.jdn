@@ -1,0 +1,3 @@
+# An empty :horizon value is malformed - a row with no horizon text
+# records no retirement condition at all.
+{:class "property" :owner "QP001" :horizon "" :discharged true :discharge-check "QP001" :discharge-date "2026-01-01"}

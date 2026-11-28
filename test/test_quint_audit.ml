@@ -636,13 +636,15 @@ let test_decode_future_declaration () =
     (List.exists
        (fun (d : Ir.declaration) -> d.Ir.name = "bound")
        (Checks.vals (context program)));
-  (* The coverage gap stays visible as an info finding. *)
-  let infos = findings_for Finding.QP002 program in
+  (* The coverage gap stays visible as an info coverage row (QP005, the
+     neutral label - the row claims no ownership). *)
+  let infos = findings_for Finding.QP005 program in
   Alcotest.(check bool) "unknown kind reports an info coverage gap" true
     (List.exists
        (fun (f : Finding.finding) ->
          f.Finding.severity = Finding.Info
-         && has_substring f.Finding.message "unmodelled declaration kind")
+         && has_substring f.Finding.message "outside the measured set"
+         && f.Finding.owner = None)
        infos)
 
 (* i_known_kind_decodes: every kind the pinned parser emits decodes. *)
@@ -815,7 +817,8 @@ let prop_eq_distinct =
 
 let test_rundisc_table () =
   let facts = Run_disc.all_facts () in
-  Alcotest.(check int) "48 fact combinations" 48 (List.length facts);
+  Alcotest.(check int) "288 fact combinations (the full domain)" 288
+    (List.length facts);
   List.iter
     (fun f ->
       let outcomes =
@@ -824,14 +827,33 @@ let test_rundisc_table () =
       in
       Alcotest.(check int) "exactly one classification" 1 (List.length outcomes);
       (match Run_disc.classify f with
-      | Run_disc.Passed ->
-          Alcotest.(check bool) "passed needs rc zero" true (f.Run_disc.rc = Run_disc.Zero);
-          Alcotest.(check bool) "passed needs success summary" true f.Run_disc.success_summary;
-          Alcotest.(check bool) "passed needs non-empty output" false f.Run_disc.empty_output;
-          Alcotest.(check bool) "passed is not a timeout" false f.Run_disc.timed_out
-      | Run_disc.Failed ->
-          Alcotest.(check bool) "failed needs rc nonzero" true (f.Run_disc.rc = Run_disc.Nonzero);
-          Alcotest.(check bool) "failed needs failure summary" true f.Run_disc.failure_summary
+      | Run_disc.Passed -> (
+          (* i_passed_requires_proof: an observation outcome at rc 0 with no
+             failure summary, or rc 0 AND the run's own success summary; a
+             killed run and the masked-crash shape are never a pass. *)
+          let completed =
+            (not f.Run_disc.empty_output)
+            && not f.Run_disc.timed_out
+            && f.Run_disc.rc <> Run_disc.No_rc
+          in
+          let proved =
+            f.Run_disc.rc = Run_disc.Zero
+            && (f.Run_disc.success_summary
+               || (f.Run_disc.observation <> Run_disc.Obs_none
+                  && not f.Run_disc.failure_summary))
+          in
+          Alcotest.(check bool) "passed needs a completed, proved run" true
+            (completed && proved))
+      | Run_disc.Failed -> (
+          (* i_failed_requires_proof: rc nonzero AND failure evidence - the
+             failure summary, an observation outcome, or an auto-checked
+             invariant failure. *)
+          Alcotest.(check bool) "failed needs rc nonzero" true
+            (f.Run_disc.rc = Run_disc.Nonzero);
+          Alcotest.(check bool) "failed needs failure evidence" true
+            (f.Run_disc.failure_summary
+            || f.Run_disc.observation <> Run_disc.Obs_none
+            || f.Run_disc.auto_inv_fail))
       | Run_disc.Did_not_run -> ());
       if f.Run_disc.rc = Run_disc.Zero && f.Run_disc.empty_output then
         Alcotest.(check bool) "masked crash never passes" false
@@ -843,25 +865,6 @@ let test_rundisc_table () =
         (Run_disc.verdict f = (Run_disc.classify f = Run_disc.Failed)))
     facts
 
-let prop_rundisc =
-  QCheck.Test.make ~count:500 ~name:"rundisc i_passed_requires_proof / i_failed_requires_proof / i_no_verdict / i_timeout: three-state invariants over the fact domain"
-    QCheck.(map (fun i -> List.nth (Run_disc.all_facts ()) i) (int_range 0 47))
-    (fun f ->
-      let outcome = Run_disc.classify f in
-      let passed_ok =
-        outcome <> Run_disc.Passed
-        || (f.Run_disc.rc = Run_disc.Zero && f.Run_disc.success_summary
-           && (not f.Run_disc.empty_output) && not f.Run_disc.timed_out)
-      in
-      let failed_ok =
-        outcome <> Run_disc.Failed
-        || (f.Run_disc.rc = Run_disc.Nonzero && f.Run_disc.failure_summary
-           && not f.Run_disc.empty_output)
-      in
-      let timeout_ok = (not f.Run_disc.timed_out) || outcome = Run_disc.Did_not_run in
-      let verdict_ok = Run_disc.verdict f = (outcome = Run_disc.Failed) in
-      passed_ok && failed_ok && timeout_ok && verdict_ok)
-
 let mk_facts rc timed_out success failure empty =
   Run_disc.
     {
@@ -870,7 +873,113 @@ let mk_facts rc timed_out success failure empty =
       success_summary = success;
       failure_summary = failure;
       empty_output = empty;
+      observation = Obs_none;
+      auto_inv_fail = false;
     }
+
+let mk_facts_034 rc timed_out success failure empty observation auto_inv_fail =
+  Run_disc.
+    {
+      rc;
+      timed_out;
+      success_summary = success;
+      failure_summary = failure;
+      empty_output = empty;
+      observation;
+      auto_inv_fail;
+    }
+
+(* rundisc i_observation_rc_keyed / i_observation_verdict_rc_keyed /
+   i_warning_no_violation_passes / i_autoinv_never_init_false: the 0.34
+   observation and auto-check shapes, mirrored over the named shapes and
+   the rc-keyed arms of the fact domain. *)
+let test_observation_shapes () =
+  let reached =
+    mk_facts_034 Run_disc.Zero false false false false Run_disc.Observed false
+  in
+  let warning =
+    mk_facts_034 Run_disc.Zero false false false false Run_disc.Not_reached
+      false
+  in
+  let unreached =
+    mk_facts_034 Run_disc.Nonzero false false false false Run_disc.Not_reached
+      false
+  in
+  let killed =
+    mk_facts_034 Run_disc.No_rc false false false false Run_disc.Observed false
+  in
+  let autoinv =
+    mk_facts_034 Run_disc.Nonzero false false false false Run_disc.Obs_none true
+  in
+  Alcotest.(check string) "a reached observation passes" "passed"
+    (Run_disc.string_of_outcome (Run_disc.classify reached));
+  Alcotest.(check string) "the auto-checked warning line passes" "passed"
+    (Run_disc.string_of_outcome (Run_disc.classify warning));
+  Alcotest.(check string)
+    "the unreached driven observation is the QL004 red (failed, never a run error)"
+    "failed"
+    (Run_disc.string_of_outcome (Run_disc.classify unreached));
+  Alcotest.(check bool) "the red carries a verdict" true
+    (Run_disc.verdict unreached);
+  Alcotest.(check string) "a killed run carrying an observation line never passes"
+    "did-not-run"
+    (Run_disc.string_of_outcome (Run_disc.classify killed));
+  Alcotest.(check string) "an auto-checked invariant failure is a real red"
+    "failed"
+    (Run_disc.string_of_outcome (Run_disc.classify autoinv));
+  Alcotest.(check bool) "the auto-check fact is never the init-returns-false shape"
+    false (Run_disc.init_returns_false autoinv);
+  (* the rc-keyed arms over the full domain: on a completed, summary-free
+     observation run, rc 0 passes, rc nonzero is the red carrying the
+     verdict, rc none is did-not-run; the verdict rides the outcome exactly
+     when rc is nonzero. *)
+  List.iter
+    (fun f ->
+      if
+        f.Run_disc.observation <> Run_disc.Obs_none
+        && not f.Run_disc.failure_summary
+        && not f.Run_disc.timed_out
+        && not f.Run_disc.empty_output
+      then (
+        (match f.Run_disc.rc with
+        | Run_disc.Zero ->
+            Alcotest.(check string) "rc zero observation passes" "passed"
+              (Run_disc.string_of_outcome (Run_disc.classify f))
+        | Run_disc.Nonzero ->
+            Alcotest.(check string) "rc nonzero observation is the red" "failed"
+              (Run_disc.string_of_outcome (Run_disc.classify f))
+        | Run_disc.No_rc ->
+            Alcotest.(check string) "rc none observation never completed"
+              "did-not-run"
+              (Run_disc.string_of_outcome (Run_disc.classify f)));
+        if f.Run_disc.rc <> Run_disc.No_rc then
+          Alcotest.(check bool) "the verdict is keyed on rc nonzero" true
+            (Run_disc.verdict f = (f.Run_disc.rc = Run_disc.Nonzero))))
+    (Run_disc.all_facts ())
+
+let prop_rundisc =
+  QCheck.Test.make ~count:500 ~name:"rundisc i_passed_requires_proof / i_failed_requires_proof / i_no_verdict / i_timeout: three-state invariants over the fact domain"
+    QCheck.(map (fun i -> List.nth (Run_disc.all_facts ()) i) (int_range 0 287))
+    (fun f ->
+      let outcome = Run_disc.classify f in
+      let passed_ok =
+        outcome <> Run_disc.Passed
+        || (f.Run_disc.rc = Run_disc.Zero && not f.Run_disc.empty_output
+           && not f.Run_disc.timed_out
+           && (f.Run_disc.success_summary
+              || (f.Run_disc.observation <> Run_disc.Obs_none
+                 && not f.Run_disc.failure_summary)))
+      in
+      let failed_ok =
+        outcome <> Run_disc.Failed
+        || (f.Run_disc.rc = Run_disc.Nonzero && not f.Run_disc.empty_output
+           && (f.Run_disc.failure_summary
+              || f.Run_disc.observation <> Run_disc.Obs_none
+              || f.Run_disc.auto_inv_fail))
+      in
+      let timeout_ok = (not f.Run_disc.timed_out) || outcome = Run_disc.Did_not_run in
+      let verdict_ok = Run_disc.verdict f = (outcome = Run_disc.Failed) in
+      passed_ok && failed_ok && timeout_ok && verdict_ok)
 
 let test_init_verdict_cases () =
   let pass = mk_facts Run_disc.Zero false true false false in
@@ -890,7 +999,7 @@ let test_init_verdict_cases () =
 let prop_init_evidence =
   QCheck.Test.make ~count:500
     ~name:"rundisc i_init_pass_requires_rust / i_ts_pass_not_evidence / i_init_error_both / i_unpinned_not_evidence: backend x facts"
-    QCheck.(pair (int_range 0 2) (int_range 0 47))
+    QCheck.(pair (int_range 0 2) (int_range 0 287))
     (fun (b, i) ->
       let backend = List.nth [ "rust"; "typescript"; "" ] b in
       let f = List.nth (Run_disc.all_facts ()) i in
@@ -926,6 +1035,80 @@ let test_runner_witness_parse () =
     "witness counts"
     [ ("bound", 5, 5); ("hasRole", 0, 5) ]
     (Runner.parse_witness_counts text)
+
+(* The 0.34 `Observations:` block grammar, and the observation-outcome and
+   auto-check line detection (rundisc's drive section and the 0.34
+   shapes). *)
+let test_runner_observation_parse () =
+  let text =
+    "[observed] Observed reachedTwo, which stopped the run (29ms).\n\
+     Observations:\n\
+     reachedTwo was observed in 10 trace(s) out of 10 explored (100.00%)\n\
+     neverReached was observed in 0 trace(s) out of 10 explored (0.00%)"
+  in
+  Alcotest.(check (list (triple string int int)))
+    "observation counts"
+    [ ("reachedTwo", 10, 10); ("neverReached", 0, 10) ]
+    (Runner.parse_observation_counts text);
+  Alcotest.(check string) "reached outcome line" "observed"
+    (match Runner.observation_of_text text with
+     | Run_disc.Observed -> "observed"
+     | other -> Run_disc.string_of_obs other);
+  let not_reached =
+    "[not observed] No trace reached neverReached (27ms at 370 traces/second).\n\
+     Observations:\n\
+     neverReached was observed in 0 trace(s) out of 10 explored (0.00%)\n\
+     error: Observation not reached"
+  in
+  Alcotest.(check string) "the unreached driven observation" "not-reached"
+    (Run_disc.string_of_obs (Runner.observation_of_text not_reached));
+  let warning =
+    "[warning] No violation found, but no trace reached sawTwo (35ms).\n\
+     Use --seed=0x1 --backend=rust to reproduce."
+  in
+  Alcotest.(check string) "the auto-checked warning line" "not-reached"
+    (Run_disc.string_of_obs (Runner.observation_of_text warning));
+  Alcotest.(check string) "no observation line" "none"
+    (Run_disc.string_of_obs
+       (Runner.observation_of_text "[ok] No violation found"))
+
+let test_runner_auto_invariant_names () =
+  let text =
+    "[violation] Found an issue (29ms at 138 traces/second).\n\
+     \xe2\x9d\x8c bad\n\
+     Use --verbosity=3 to show executions.\n\
+     error: Invariant violated"
+  in
+  Alcotest.(check (list string)) "violated invariant names" [ "bad" ]
+    (Runner.violated_invariant_names text);
+  Alcotest.(check (list string)) "no violation block, no names" []
+    (Runner.violated_invariant_names "[ok] No violation found")
+
+(* rundisc i_drive_keyed_on_version / i_ql004_red_is_a_finding: the
+   at-least version keying over the spec's VersionUniverse rows, and the
+   unparsed-string exit rule. *)
+let test_drive_keyed_on_version () =
+  let witness = "witness" and observation = "observation" in
+  let drive_of version =
+    if Run_checks.version_at_least ~major:0 ~minor:34 version then
+      observation
+    else witness
+  in
+  List.iter
+    (fun (version, expected) ->
+      Alcotest.(check string)
+        (Printf.sprintf "the drive for quint %s" version)
+        expected (drive_of version))
+    [
+      ("0.33.1", witness);
+      ("0.34.0", observation);
+      ("0.34.1", observation);
+      ("0.35.0", observation);
+      ("1.0.0", observation);
+      ("", witness);
+      ("unknown", witness);
+      ("not-a-version", witness);
+    ]
 
 let test_runner_state_parse () =
   let text =
@@ -988,6 +1171,16 @@ let check_clean check fixture =
   let findings = findings_for check (decode_fixture fixture) in
   Alcotest.(check int) (fixture ^ " passes " ^ Finding.string_of_check check) 0
     (List.length findings)
+
+(* A2-8: one defined filter behaviour for every clean QP002 cell - no fail
+   and no warn. An info row is a designed disclosure (an unmodelled-spine
+   note), never a regression; a demoted QP002 finding still fails here. *)
+let qp002_no_fail_or_warn fixture =
+  let findings = findings_for Finding.QP002 (decode_fixture fixture) in
+  Alcotest.(check int) (fixture ^ ": no QP002 fail") 0
+    (count_severity Finding.Fail findings);
+  Alcotest.(check int) (fixture ^ ": no QP002 warn") 0
+    (count_severity Finding.Warn findings)
 
 let test_ql001 () =
   let findings = findings_for Finding.QL001 (decode_fixture "ql001_thin") in
@@ -1228,6 +1421,29 @@ let test_qp001_pure_parameter_bound () =
   check_has_substring "constant true named" "constant true"
     (List.hd findings).Finding.message
 
+(* QL006 keeps firing on a parameterised `invariant`/`observation`, per the
+   reading recorded in spec/README.md's disposition map. All three
+   declarations read a parameter, so they are coverage-row declarations for
+   QP001 - which never makes them QP001 subjects - and QL006's own question
+   is asked of all three. The coverage rows stay. *)
+let test_ql006_parameterised_invariant_subjects () =
+  let program = decode_fixture "ql006_param_inv" in
+  let findings = findings_for Finding.QL006 program in
+  Alcotest.(check int) "one warn per subject, parameterised included" 3
+    (List.length findings);
+  Alcotest.(check int) "all three are warnings" 3
+    (count_severity Finding.Warn findings);
+  Alcotest.(check int) "no QP001 subject on the gated shapes" 0
+    (List.length (findings_for Finding.QP001 program));
+  let gated_rows =
+    List.filter
+      (fun (f : Finding.finding) ->
+        has_substring f.Finding.message "reads a parameter")
+      (findings_for Finding.QP005 program)
+  in
+  Alcotest.(check int) "the coverage rows still disclose both gated shapes" 2
+    (List.length gated_rows)
+
 (* QP002 keeps its own finding on a state-reading pure declaration; the
    QL006 subjects in this fixture are constants, so the QL006 half is
    the silence on `2 + 1`; the bool tautology control below carries the
@@ -1450,31 +1666,32 @@ let test_qp001 () =
 
 let test_qp002 () =
   let findings = findings_for Finding.QP002 (decode_fixture "qp002_puredef") in
-  Alcotest.(check int) "one fail" 1 (List.length findings);
-  Alcotest.(check bool) "fail severity" true ((List.hd findings).Finding.severity = Finding.Fail);
-  check_has_substring "names x" "`x`" (List.hd findings).Finding.message;
+  Alcotest.(check int) "one fail" 1 (count_severity Finding.Fail findings);
+  let fail = List.find (fun f -> f.Finding.severity = Finding.Fail) findings in
+  Alcotest.(check bool) "fail severity" true (fail.Finding.severity = Finding.Fail);
+  check_has_substring "names x" "`x`" fail.Finding.message;
   Alcotest.(check bool) "no QNT200 attribution" false
-    (has_substring (List.hd findings).Finding.message "QNT200");
-  check_clean Finding.QP002 "qp002_clean"
+    (has_substring fail.Finding.message "QNT200");
+  qp002_no_fail_or_warn "qp002_clean"
 
 let test_qp002_pureval () =
   let findings = findings_for Finding.QP002 (decode_fixture "qp002_pureval") in
-  Alcotest.(check int) "one fail" 1 (List.length findings);
-  let f = List.hd findings in
+  Alcotest.(check int) "one fail" 1 (count_severity Finding.Fail findings);
+  let f = List.find (fun f -> f.Finding.severity = Finding.Fail) findings in
   Alcotest.(check bool) "fail severity" true (f.Finding.severity = Finding.Fail);
   check_has_substring "names bad" "`bad`" f.Finding.message;
   check_has_substring "names x" "`x`" f.Finding.message;
   check_has_substring "no QNT200 attribution" "pure val" f.Finding.message;
-  check_clean Finding.QP002 "qp002_pureval_clean"
+  qp002_no_fail_or_warn "qp002_pureval_clean"
 
 (* The declaration's own parameters are bound before the `vars`
    test: a parameter that shares a module var's name is not a state read,
    a shadowed var still is, and over-seeding and the `let` binder path
    stay unchanged. *)
-let test_qp002_param_shadow () = check_clean Finding.QP002 "qp002_param_shadow"
-
+  let test_qp002_param_shadow () = qp002_no_fail_or_warn "qp002_param_shadow"
+ 
 let test_qp002_param_renamed () =
-  check_clean Finding.QP002 "qp002_param_renamed"
+  qp002_no_fail_or_warn "qp002_param_renamed"
 
 let test_qp002_genuine_read () =
   let findings =
@@ -1485,11 +1702,573 @@ let test_qp002_genuine_read () =
     ((List.hd findings).Finding.severity = Finding.Fail);
   check_has_substring "names pl" "`pl`" (List.hd findings).Finding.message
 
-let test_qp002_let_shadow () = check_clean Finding.QP002 "qp002_let_shadow"
+let test_qp002_let_shadow () = qp002_no_fail_or_warn "qp002_let_shadow"
 
 let test_clean_spec () =
+  (* A2-8: one defined filter behaviour for every clean assertion - no fail
+     and no warn. An info row is a designed disclosure (a coverage row, an
+     unmodelled-spine note), never a regression; a demoted finding still
+     fails here. *)
   let findings = run_checks (decode_fixture "clean") in
-  Alcotest.(check int) "clean fixture has no findings at all" 0 (List.length findings)
+  Alcotest.(check int) "clean fixture has no fail" 0
+    (count_severity Finding.Fail findings);
+  Alcotest.(check int) "clean fixture has no warn" 0
+    (count_severity Finding.Warn findings);
+  (* The fixture's disclosed declarations (two parameter-reading pure defs,
+     four actions) carry coverage rows; a checked subject draws none. *)
+  List.iter
+    (fun (f : Finding.finding) ->
+      if f.Finding.check = Finding.QP005 then begin
+        Alcotest.(check bool) "a coverage row is info" true
+          (f.Finding.severity = Finding.Info);
+        Alcotest.(check bool) "a coverage row owns no class" true
+          (f.Finding.owner = None)
+      end)
+    findings
+
+(* ---------- the coverage rows (the irdecode mirrors) ---------- *)
+
+let coverage_rows_for name = findings_for Finding.QP005 (decode_fixture name)
+
+(* irdecode i_gated_parameterised_requires_coverage: a parameter-reading
+   `pure def`, `invariant` and `observation` draw one info coverage row each
+   with no owner, and no QP001 row (the nullary property check does not
+   apply; QNT200 is an upstream fact, not the row's basis). *)
+let test_coverage_rows_gated_parameterised () =
+  let rows = coverage_rows_for "gated_param_probe" in
+  let gated =
+    List.filter
+      (fun (f : Finding.finding) -> has_substring f.Finding.message "reads a parameter")
+      rows
+  in
+  Alcotest.(check int) "one row per gated kind" 3 (List.length gated);
+  List.iter
+    (fun (f : Finding.finding) ->
+      Alcotest.(check bool) "info severity" true (f.Finding.severity = Finding.Info);
+      Alcotest.(check bool) "owner is null" true (f.Finding.owner = None);
+      check_has_substring "the QNT200 boundary text" "upstream fact"
+        f.Finding.message)
+    gated;
+  Alcotest.(check int) "no QP001 row on the gated declarations" 0
+    (List.length (findings_for Finding.QP001 (decode_fixture "gated_param_probe")))
+
+(* irdecode i_unowned_qualifier_requires_coverage: a `run`, a plain `def`
+   and an action draw rows with no owner, in either arity. *)
+let test_coverage_rows_unowned_qualifiers () =
+  let rows = coverage_rows_for "gated_param_probe" in
+  let unowned =
+    List.filter
+      (fun (f : Finding.finding) ->
+        has_substring f.Finding.message "horizon-registry debt")
+      rows
+  in
+  Alcotest.(check int) "the unowned classes draw rows" 5 (List.length unowned);
+  List.iter
+    (fun name ->
+      Alcotest.(check bool) ("`" ^ name ^ "` draws an unowned row") true
+        (List.exists
+           (fun (f : Finding.finding) ->
+             has_substring f.Finding.message ("`" ^ name ^ "`")
+             && has_substring f.Finding.message "horizon-registry debt")
+           unowned))
+    [ "s_runnull"; "s_plainnull"; "s_actionnull"; "init"; "step" ];
+  List.iter
+    (fun (f : Finding.finding) ->
+      Alcotest.(check bool) "owner is null" true (f.Finding.owner = None))
+    unowned
+
+(* irdecode i_property_qualifier_is_checked (the composed cell): the
+   exemption is exercised only on a declaration the property check asks -
+   the checked subjects draw no coverage row. *)
+let test_coverage_rows_exempt_subjects () =
+  let rows = coverage_rows_for "gated_param_probe" in
+  Alcotest.(check int) "exactly the eight disclosed rows" 8 (List.length rows);
+  List.iter
+    (fun name ->
+      Alcotest.(check bool) (name ^ " draws no coverage row") false
+        (List.exists
+           (fun (f : Finding.finding) ->
+             has_substring f.Finding.message ("`" ^ name ^ "`"))
+           rows))
+    [
+      "checkedVal"; "checkedPureDef"; "checkedInvariant"; "checkedObservation";
+      "parameterisedVal"; "unusedParamPureDef"; "checkedTemporal";
+    ]
+
+(* qcalc i_new_kinds_are_subjects / i_no_non_property_subject: a nullary
+   `invariant` and a nullary `observation` are QP001 subjects like a nullary
+   `val`; a gated qualifier that reads a parameter is not. *)
+let test_qp001_new_kinds_are_subjects () =
+  let findings = findings_for Finding.QP001 (decode_fixture "qp001_new_kinds") in
+  Alcotest.(check int) "the nullary new kinds are constant-false fails" 3
+    (count_severity Finding.Fail findings);
+  List.iter
+    (fun (f : Finding.finding) ->
+      check_has_substring "constant false named" "constant false" f.Finding.message)
+    findings
+
+(* The census (QL006's subject filter, the irdecode `censusCandidate`
+   mirror): a `val`, `invariant` or `observation` qualifier, with a body. A
+   parameterised `invariant`/`observation` stays a QL006 subject (the reading
+   recorded in spec/README.md's disposition map); a parameterised
+   `pure def` whose parameter is read does not. The QP001 subject set and the
+   QP005 coverage rows keep the reads-a-parameter exclusion: that is a
+   different check's question. *)
+let test_ql006_new_kinds_census () =
+  let program = decode_fixture "gated_param_probe" in
+  let m =
+    match program.Ir.modules with
+    | m :: _ -> m
+    | [] -> failf "gated_param_probe has no modules"
+  in
+  let symbols = Symbols.build ~resolution:program.Ir.resolution m in
+  let ctx = Checks.{ program; module_ = m; symbols } in
+  let names =
+    List.sort compare
+      (List.map (fun (d : Ir.declaration) -> d.Ir.name) (Checks.vals ctx))
+  in
+  Alcotest.(check (list string))
+    "the census holds the val, invariant and observation subjects, at any arity"
+    [
+      "checkedInvariant"; "checkedObservation"; "checkedPureDef"; "checkedVal";
+      "gatedInvariant"; "gatedObservation"; "parameterisedVal";
+      "unusedParamPureDef";
+    ]
+    names
+
+(* ---------- the coverage-horizon registry (the lint mirrors) ---------- *)
+
+let horizons_fixture name =
+  let path =
+    match Sys.file_exists ("fixtures/horizons/" ^ name) with
+    | true -> "fixtures/horizons/" ^ name
+    | false -> "test/fixtures/horizons/" ^ name
+  in
+  read_file path
+
+let live_registry_path =
+  match Sys.file_exists "../docs/coverage-horizons.jdn" with
+  | true -> "../docs/coverage-horizons.jdn"
+  | false -> "docs/coverage-horizons.jdn"
+
+let failures_of_fixture name =
+  match Horizons.parse (horizons_fixture name) with
+  | Error reason -> failf "%s: parse failed: %s" name reason
+  | Ok rows -> Horizons.check rows
+
+let mentions needle failures =
+  List.exists (fun failure -> has_substring failure needle) failures
+
+let test_horizons_live_registry () =
+  let text = read_file live_registry_path in
+  let rows =
+    match Horizons.parse text with
+    | Error reason -> failf "the live registry parses: %s" reason
+    | Ok rows -> rows
+  in
+  let failures = Horizons.check rows in
+  Alcotest.(check int) "the live registry carries the three debt rows" 3
+    (List.length rows);
+  Alcotest.(check int) "the debt clock fails on exactly the three rows" 3
+    (List.length failures);
+  List.iter
+    (fun failure ->
+      check_has_substring "a debt row fails on the debt clock"
+        "owner is none and the horizon is not discharged" failure)
+    failures;
+  List.iter
+    (fun klass ->
+      Alcotest.(check bool) (klass ^ " is a live debt row") true
+        (mentions (klass ^ ":") failures))
+    [ "run"; "plain-def"; "action" ]
+
+(* a row removed while its class is unowned fails. *)
+let test_horizons_missing_row_fails () =
+  let failures = failures_of_fixture "empty.jdn" in
+  Alcotest.(check int) "every unowned class demands a row" 3
+    (List.length failures);
+  List.iter
+    (fun klass ->
+      Alcotest.(check bool) (klass ^ " absent fails") true
+        (mentions (klass ^ ": the coverage row is absent") failures))
+    [ "run"; "plain-def"; "action" ]
+
+(* any owner-nil row fails the debt clock, tracked class or not. *)
+let test_horizons_debt_clock () =
+  let failures = failures_of_fixture "nil-unknown-class.jdn" in
+  Alcotest.(check bool) "an owner-nil row for an unknown class fails" true
+    (mentions "futureClass: owner is none and the horizon is not discharged"
+       failures)
+
+(* a discharge claim without an owner is incoherent. *)
+let test_horizons_discharge_without_owner () =
+  let failures = failures_of_fixture "nil-discharged.jdn" in
+  Alcotest.(check bool) "a discharge claim without an owner fails" true
+    (mentions "a discharge claim without an owner" failures)
+
+(* two rows claiming one class fail. *)
+let test_horizons_duplicate_class () =
+  let failures = failures_of_fixture "duplicate.jdn" in
+  Alcotest.(check bool) "a duplicate class fails" true
+    (mentions "run: more than one row claims the class" failures)
+
+(* an invented owner code fails. *)
+let test_horizons_invented_owner () =
+  let failures = failures_of_fixture "invented-owner.jdn" in
+  Alcotest.(check bool) "an invented owner fails" true
+    (mentions "owner \"QL012\" is not a registered check" failures)
+
+(* a registered check that does not own the class for the property
+   question fails. *)
+let test_horizons_wrong_owner () =
+  let failures = failures_of_fixture "wrong-owner.jdn" in
+  Alcotest.(check bool) "a non-owning owner fails" true
+    (mentions
+       "QL001 is a registered check but does not own the class for the property question"
+       failures)
+
+(* a discharge carries the discharging check and date in the row
+   itself. *)
+let test_horizons_unevidenced_discharge () =
+  let failures = failures_of_fixture "unevidenced.jdn" in
+  Alcotest.(check bool) "an evidence-free discharge fails" true
+    (mentions
+       "the discharge claim carries no evidence: the discharging check is missing"
+       failures)
+
+(* an evidenced retired row fails nothing of its own. *)
+let test_horizons_evidenced_row_passes () =
+  let failures = failures_of_fixture "evidenced.jdn" in
+  Alcotest.(check bool) "the evidenced retired row produces no failure" false
+    (List.exists
+       (fun failure -> has_substring failure "property:")
+       failures);
+  Alcotest.(check int) "only the three absent live rows fail" 3
+    (List.length failures)
+
+(* A2-7: trailing junk after the closing brace, and a second row on one
+   line, are rejected - never silently ignored, never silently dropped. *)
+let test_horizons_parser_rejects () =
+  List.iter
+    (fun name ->
+      match Horizons.parse (horizons_fixture name) with
+      | Error _ -> ()
+      | Ok _ -> failf "%s: a malformed registry must not parse" name)
+    [ "trailing-junk.jdn"; "two-per-line.jdn" ]
+
+(* RA-3: a discharge check owns the row's class for the property question,
+   like the owner. *)
+let test_horizons_wrong_discharger () =
+  let failures = failures_of_fixture "wrong-discharger.jdn" in
+  Alcotest.(check bool) "a non-owning discharger fails" true
+    (mentions
+       "the discharging check QL001 does not own the class for the property question"
+       failures)
+
+(* `:discharged` is an exact token over unquoted text. A quoted value
+   that mentions the field, and an escaped quote inside a value, both leave
+   the row's real field authoritative; a missing field and a token prefix are
+   malformed rows, never accepted ones. *)
+let test_horizons_discharged_field_is_a_token () =
+  List.iter
+    (fun name ->
+      let failures = failures_of_fixture name in
+      Alcotest.(check bool) (name ^ ": the real false field stands") true
+        (mentions "property: the horizon is not discharged" failures))
+    [ "quoted-mention.jdn"; "escaped-quote.jdn" ];
+  List.iter
+    (fun name ->
+      match Horizons.parse (horizons_fixture name) with
+      | Error _ -> ()
+      | Ok _ -> failf "%s: a malformed :discharged must not parse" name)
+    [ "escaped-quote-missing-field.jdn"; "prefix-discharged.jdn" ];
+  (match Horizons.parse (horizons_fixture "prefix-discharged.jdn") with
+  | Error reason ->
+      check_has_substring "the token error names the value"
+        "neither true nor false" reason
+  | Ok _ -> failf "prefix-discharged.jdn must not parse")
+
+(* RA-4: a discharge date is a calendar date. *)
+let test_horizons_calendar_date () =
+  let failures = failures_of_fixture "bad-date.jdn" in
+  Alcotest.(check bool) "a shape-valid, calendar-invalid date fails" true
+    (mentions "is not a calendar date" failures);
+  Alcotest.(check bool) "a real date passes" true (Horizons.valid_date "2026-11-25");
+  Alcotest.(check bool) "a leap day passes in a leap year" true
+    (Horizons.valid_date "2024-02-29");
+  Alcotest.(check bool) "a leap day fails outside a leap year" false
+    (Horizons.valid_date "2026-02-29");
+  Alcotest.(check bool) "month 13 fails" false (Horizons.valid_date "2026-13-01");
+  Alcotest.(check bool) "a short shape fails" false (Horizons.valid_date "26-11-25")
+
+(* ---------- the row grammar (the malformed-row shapes as a class) ---------- *)
+
+(* Fields are recognised only at row-item positions. A field-shaped mention
+   inside a quoted value is value text; an unescaped mention closes the value
+   early and leaves a bare atom with no field, which is malformed. Duplicate
+   fields, an empty :horizon, a bare field with no value and an unclosed value
+   are all malformed rows: each fails the whole registry (exit 2), never a
+   partial parse. *)
+let test_horizons_row_grammar () =
+  List.iter
+    (fun name ->
+      match Horizons.parse (horizons_fixture name) with
+      | Error _ -> ()
+      | Ok _ -> failf "%s: a malformed row must not parse" name)
+    [ "grammar-duplicate-owner.jdn"; "grammar-duplicate-date.jdn";
+      "grammar-empty-horizon.jdn"; "grammar-bare-discharged.jdn";
+      "grammar-field-no-value.jdn"; "grammar-unclosed-value.jdn";
+      "grammar-nested-quote-owner.jdn"; "grammar-nested-quote-evidence.jdn";
+      "grammar-nested-quote-discharger.jdn" ];
+  (* The escaped forms parse, and the row's real fields are the ones read. *)
+  Alcotest.(check bool)
+    "the decoy owner is value text; the lint fails the incoherent row" true
+    (mentions "a discharge claim without an owner"
+       (failures_of_fixture "grammar-escaped-owner.jdn"));
+  Alcotest.(check bool)
+    "the evidence mention is value text; the lint fails the row" true
+    (mentions "the discharging check is missing"
+       (failures_of_fixture "grammar-escaped-evidence.jdn"));
+  Alcotest.(check bool) "the real discharger is read" true
+    (mentions "the discharging check QL006 does not own the class"
+       (failures_of_fixture "grammar-escaped-discharger.jdn"))
+
+(* The positive case: one value carrying every field-shaped substring leaves
+   every real field authoritative and exact. *)
+let test_horizons_field_shaped_value_is_text () =
+  match Horizons.parse (horizons_fixture "grammar-field-shaped-value.jdn") with
+  | Error reason -> failf "the field-shaped value row parses: %s" reason
+  | Ok [ row ] ->
+      Alcotest.(check string) "the class" "property" row.Horizons.klass;
+      Alcotest.(check (option string)) "the owner" (Some "QP001")
+        row.Horizons.owner;
+      Alcotest.(check string) "the horizon keeps its field-shaped text"
+        "lists :class \"run\" :owner \"QP001\" :discharged true as examples"
+        row.Horizons.horizon;
+      Alcotest.(check bool) "the discharge flag" true row.Horizons.discharged;
+      Alcotest.(check (option string)) "the discharging check" (Some "QP001")
+        row.Horizons.discharge_check;
+      Alcotest.(check (option string)) "the date" (Some "2026-01-01")
+        row.Horizons.discharge_date
+  | Ok _ -> failf "the field-shaped value fixture carries exactly one row"
+
+(* The grammar as a class, not shapes: generated valid rows round-trip exactly
+   whatever field-shaped text their quoted values carry, and every generated
+   corruption is a malformed row. *)
+let horizon_value_tokens =
+  [ ":owner \"QP001\""; ":horizon \"x\""; ":discharged true";
+    ":discharge-check \"QP001\""; ":discharge-date \"2026-01-01\"";
+    ":class \"run\""; "\\\""; " prose "; "{}"; ":discharged"; ":owner" ]
+
+let gen_horizon_text =
+  QCheck.Gen.(
+    let token = oneof (List.map return horizon_value_tokens) in
+    map
+      (fun tokens -> "h " ^ String.concat " " tokens)
+      (list_size (int_range 0 6) token))
+
+let gen_row =
+  QCheck.Gen.(
+    let klass =
+      oneof (List.map return [ "property"; "run"; "plain-def"; "action"; "futureClass" ])
+    in
+    let code =
+      oneof (List.map return [ "QP001"; "QL006"; "QP008"; "" ])
+    in
+    let owner = oneof [ return None; map (fun c -> Some c) code ] in
+    let discharged = bool in
+    let check = oneof [ return None; map (fun c -> Some c) code ] in
+    let date =
+      oneof
+        [ return None;
+          map
+            (fun d -> Some d)
+            (oneof
+               (List.map return
+                  [ "2026-01-01"; "2024-02-29"; "2026-13-45" ])) ]
+    in
+    let horizon = gen_horizon_text in
+    map
+      (fun ((((klass, owner), discharged), (check, date)), horizon) ->
+        { Horizons.klass; owner; horizon; discharged; discharge_check = check;
+          discharge_date = date })
+      (pair (pair (pair (pair klass owner) discharged) (pair check date)) horizon))
+
+let quote v = Printf.sprintf "%S" v
+
+let render_row ?(owner_dup = false) (r : Horizons.row) =
+  let owner =
+    match r.Horizons.owner with None -> "nil" | Some c -> quote c
+  in
+  let owner_field =
+    if owner_dup then Printf.sprintf " :owner %s :owner %s" owner owner
+    else Printf.sprintf " :owner %s" owner
+  in
+  let check =
+    match r.Horizons.discharge_check with
+    | None -> ""
+    | Some c -> " :discharge-check " ^ quote c
+  in
+  let date =
+    match r.Horizons.discharge_date with
+    | None -> ""
+    | Some d -> " :discharge-date " ^ quote d
+  in
+  Printf.sprintf "{:class %s%s :horizon %s :discharged %b%s%s}"
+    (quote r.Horizons.klass) owner_field (quote r.Horizons.horizon)
+    r.Horizons.discharged check date
+
+let string_of_row (r : Horizons.row) = render_row r
+
+let corrupted_row i (r : Horizons.row) =
+  let owner =
+    match r.Horizons.owner with None -> "nil" | Some c -> quote c
+  in
+  let base =
+    Printf.sprintf "{:class %s :owner %s :horizon %s :discharged %b}"
+      (quote r.Horizons.klass) owner (quote r.Horizons.horizon)
+      r.Horizons.discharged
+  in
+  match i with
+  | 0 -> render_row ~owner_dup:true r
+  | 1 ->
+      Printf.sprintf
+        "{:class %s :owner %s :horizon %s :horizon %s :discharged %b}"
+        (quote r.Horizons.klass) owner (quote r.Horizons.horizon)
+        (quote r.Horizons.horizon) r.Horizons.discharged
+  | 2 ->
+      Printf.sprintf "{:class %s :owner %s :horizon \"\" :discharged %b}"
+        (quote r.Horizons.klass) owner r.Horizons.discharged
+  | 3 ->
+      Printf.sprintf "{:class %s :owner %s :horizon %s :discharged}"
+        (quote r.Horizons.klass) owner (quote r.Horizons.horizon)
+  | 4 ->
+      Printf.sprintf "{:class %s :owner :horizon %s :discharged %b}"
+        (quote r.Horizons.klass) (quote r.Horizons.horizon)
+        r.Horizons.discharged
+  | 5 -> String.sub base 0 (String.length base - 1) ^ " stray}"
+  | _ ->
+      Printf.sprintf "{:class %s :owner %s :horizon \"h :discharged true}"
+        (quote r.Horizons.klass) owner
+
+let prop_horizon_roundtrip =
+  QCheck.Test.make ~count:300
+    ~name:"horizons: a generated row round-trips exactly (field-shaped value text included)"
+    QCheck.(make ~print:string_of_row gen_row)
+    (fun r ->
+      match Horizons.parse (render_row r ^ "\n") with
+      | Error _ -> false
+      | Ok [ parsed ] -> parsed = r
+      | Ok _ -> false)
+
+let prop_horizon_corruption_rejected =
+  QCheck.Test.make ~count:300
+    ~name:"horizons: a corrupted row is malformed, never a partial parse"
+    QCheck.(pair (int_range 0 6) (make ~print:string_of_row gen_row))
+    (fun (i, r) ->
+      match Horizons.parse (corrupted_row i r ^ "\n") with
+      | Error _ -> true
+      | Ok _ -> false)
+
+(* ---------- the remaining spec-mirror cells ---------- *)
+
+(* The census over a fixture, shared by the admission cells. *)
+let census_of name =
+  let program = decode_fixture name in
+  match program.Ir.modules with
+  | [] -> failf "%s has no modules" name
+  | m :: _ ->
+      let symbols = Symbols.build ~resolution:program.Ir.resolution m in
+      let ctx = Checks.{ program; module_ = m; symbols } in
+      List.map (fun (d : Ir.declaration) -> d.Ir.name) (Checks.vals ctx)
+
+(* qcalc i_plain_val_forms_admitted / i_coverage_exemption_is_admission:
+   every plain val form - nullary or parameterised - is an admitted QP001
+   subject, and the exemption is exercised only on a declaration the
+   property check asks, so the val forms draw no coverage row. *)
+let test_plain_val_forms_admitted () =
+  Alcotest.(check bool) "a parameterised val is an admitted subject" true
+    (List.mem "parameterisedVal" (census_of "gated_param_probe"));
+  Alcotest.(check bool) "a parameterised val draws no coverage row" false
+    (List.exists
+       (fun (f : Finding.finding) ->
+         has_substring f.Finding.message "`parameterisedVal`")
+       (coverage_rows_for "gated_param_probe"))
+
+(* irdecode i_unchecked_qualifier_requires_coverage: a qualifier no check
+   knows is a coverage row, never a silent skip. *)
+let test_coverage_rows_unknown_qualifier () =
+  let raw = raw_fixture "clean" in
+  let ir =
+    replace_declaration "bound"
+      (fun d -> replace_field "qualifier" (`String "futurequal") d)
+      raw.ir
+  in
+  let program =
+    expect_decode "an unknown qualifier still decodes"
+      (decode_raw { raw with ir })
+  in
+  let rows = findings_for Finding.QP005 program in
+  Alcotest.(check bool) "the unknown qualifier draws a coverage row" true
+    (List.exists
+       (fun (f : Finding.finding) ->
+         has_substring f.Finding.message "unknown qualifier futurequal"
+         && f.Finding.severity = Finding.Info
+         && f.Finding.owner = None)
+       rows)
+
+(* irdecode i_every_uncheckable_decl_requires_coverage /
+   i_coverage_only_for_unknown - the obligation pin. The implemented
+   subdomain draws its rows (the gated, unowned and unknown classes, pinned
+   by the cells above); the known non-subject kinds and an unqualified
+   `def` are the owed rows the spec set records: they draw no row today,
+   and this cell goes red the day that changes without the READMEs and the
+   obligations table moving with it. *)
+let test_coverage_rows_owed_set () =
+  let rows = coverage_rows_for "clean" in
+  List.iter
+    (fun name ->
+      Alcotest.(check bool) (name ^ " is an owed row, not emitted") false
+        (List.exists
+           (fun (f : Finding.finding) ->
+             has_substring f.Finding.message ("`" ^ name ^ "`"))
+           rows))
+    [ "LIMIT"; "role"; "x" ];
+  let raw = raw_fixture "clean" in
+  let ir =
+    replace_declaration "bound"
+      (fun d -> replace_field "qualifier" (`String "def") d)
+      raw.ir
+  in
+  let program =
+    expect_decode "a plain def qualifier still decodes"
+      (decode_raw { raw with ir })
+  in
+  Alcotest.(check bool) "a plain `def` draws a row (the unowned class)" true
+    (List.exists
+       (fun (f : Finding.finding) ->
+         has_substring f.Finding.message "`bound`"
+         && has_substring f.Finding.message "horizon-registry debt")
+       (findings_for Finding.QP005 program));
+  (* The unqualified def is the last owed row: a declaration whose
+     qualifier field is absent decodes, and draws no row today. *)
+  let unqualified =
+    replace_declaration "bound"
+      (fun d -> match d with
+        | `Assoc fs -> `Assoc (List.filter (fun (k, _) -> k <> "qualifier") fs)
+        | _ -> failf "expected a JSON object to strip the qualifier")
+      raw.ir
+  in
+  let program =
+    expect_decode "an unqualified def still decodes"
+      (decode_raw { raw with ir = unqualified })
+  in
+  Alcotest.(check bool) "an unqualified def draws no row (the owed set)" false
+    (List.exists
+       (fun (f : Finding.finding) ->
+         has_substring f.Finding.message "`bound`")
+       (findings_for Finding.QP005 program))
+
 
 (* ---------- report ---------- *)
 
@@ -1506,6 +2285,16 @@ let report_of name threshold =
     ~ir_sha256:"deadbeef" ~parse_ms:12 ~mode:"ir" ~threshold program
     (program_findings program)
 
+(* qcalc i_void_is_a_fail: a constant body is a fail and by itself sends
+   the audit to exit 1 - never an exit-0 coverage row. *)
+let test_qp001_void_is_a_fail () =
+  let report = report_of "qp001_literal_false" `Fail in
+  Alcotest.(check int) "a constant body alone sets exit 1" 1
+    report.Report.exit_code;
+  let qp001 = findings_for Finding.QP001 (decode_fixture "qp001_literal_false") in
+  Alcotest.(check int) "no constant body is demoted to a coverage row" 0
+    (count_severity Finding.Info qp001)
+
 let json_field name = function
   | `Assoc fs -> ( match List.assoc_opt name fs with Some v -> v | None -> failf "no JSON field %s" name)
   | _ -> failf "expected JSON object"
@@ -1521,12 +2310,28 @@ let status_of_check doc id =
         checks
   | _ -> failf "checks is not a list"
 
+(* A check row of one named module: a multi-module report carries one row per
+   check per module, and [status_of_check] returns the first module's. *)
+let status_of_check_in doc id module_name =
+  match json_field "checks" doc with
+  | `List checks ->
+      List.find_map
+        (fun c ->
+          if
+            json_field "id" c = `String id
+            && json_field "module" c = `String module_name
+          then
+            match json_field "status" c with `String s -> Some s | _ -> None
+          else None)
+        checks
+  | _ -> failf "checks is not a list"
+
 let test_report_human () =
   let report = report_of "ql006_invariants" `Fail in
   let human = Report.human report in
   List.iter
     (fun id -> check_has_substring ("row " ^ id) id human)
-    [ "QL001"; "QL002"; "QL003"; "QL004"; "QL005"; "QL006"; "QL007"; "QL008"; "QL009"; "QL010"; "QL011"; "QP001"; "QP002" ];
+    [ "QL001"; "QL002"; "QL003"; "QL004"; "QL005"; "QL006"; "QL007"; "QL008"; "QL009"; "QL010"; "QL011"; "QP001"; "QP002"; "QP005" ];
   check_has_substring "skipped rows named" "skipped (requires run)" human;
   check_has_substring "deferred row named" "deferred" human;
   check_has_substring "module header" "module Ql006Invariants" human;
@@ -1556,6 +2361,7 @@ let test_report_mixed_severity_info () =
       location = module_span;
       message;
       suggestion = None;
+      owner = None;
     }
   in
   let findings =
@@ -1584,7 +2390,10 @@ let test_report_json () =
   Alcotest.(check string) "quint version" "0.33.1"
     (match json_field "version" quint with `String s -> s | _ -> failf "version not a string");
   let checks = match json_field "checks" doc with `List xs -> xs | _ -> failf "checks not a list" in
-  Alcotest.(check int) "13 rows, one module" 13 (List.length checks);
+  Alcotest.(check int) "14 rows, one module (QP005 added)" 14 (List.length checks);
+  Alcotest.(check bool) "the coverage-row check is present" true
+    (List.exists (fun c -> json_field "id" c = `String "QP005"
+                    && json_field "name" c = `String "coverage rows") checks);
   let statuses =
     List.map (fun c -> match json_field "status" c with `String s -> s | _ -> "") checks
   in
@@ -1792,6 +2601,7 @@ let test_report_findings_always_carry_spans () =
       location = m.Ir.module_span;
       message = "coverage note";
       suggestion = None;
+      owner = None;
     }
   in
   let report =
@@ -1832,6 +2642,7 @@ let seam_finding ~module_name ~check ~severity ~message ~src ~start ~finish () =
     location = ir_span start finish;
     message;
     suggestion = None;
+    owner = None;
   }
 
 let test_report_dedup_seam () =
@@ -2289,10 +3100,26 @@ let test_cli_exit_contract () =
 (* The role split: an undeclared state-reading val is a witness (QL004)
    only; QL010/QL011 judge only the vals named by --invariant. Declaring
    the same val restores the invariant reading - with the real violation. *)
+(* rundisc i_ql004_red_is_a_finding: a zero witness count is the check's
+   red - a finding that exits 1, never a run error (exit 2). The fixture's
+   witness val is true in no sampled trace. *)
+let test_full_witness_dead_red () =
+  if not (quint_available ()) then Alcotest.skip ()
+  else
+    with_full "full_witness_dead" (fun result ->
+        Alcotest.(check int) "a dead witness exits 1" 1
+          result.Lint.report.Report.exit_code;
+        Alcotest.(check bool) "the red is a QL004 fail" true
+          (List.exists
+             (fun f ->
+               f.Finding.check = Finding.QL004
+               && f.Finding.severity = Finding.Fail
+               && has_substring f.Finding.message "was reached in 0 of")
+             result.Lint.report.Report.findings))
+
 let test_full_witness_invariant_roles () =
   if not (quint_available ()) then Alcotest.skip ()
-  else begin
-    with_full "full_witness_initonly" (fun result ->
+  else begin    with_full "full_witness_initonly" (fun result ->
         Alcotest.(check int) "undeclared witness exits 0" 0
           result.Lint.report.Report.exit_code;
         Alcotest.(check bool) "no QL011 fail on an undeclared witness" false
@@ -2318,6 +3145,1222 @@ let test_full_witness_invariant_roles () =
                && has_substring f.Finding.message "advance")
              result.Lint.report.Report.findings))
   end
+
+(* The 0.34 drive, for the cells that pin a 0.34-only behaviour: the suite
+   runs under both quint versions, so the cell skips under 0.33. *)
+let suite_drive_034 () =
+  match Quint_parse.resolve ~quint:None with
+  | Error _ -> false
+  | Ok quint -> (
+      match Quint_parse.version ~quint ~timeout_s:120.0 with
+      | None -> false
+      | Some version -> (
+          match Run_checks.parse_version_pair version with
+          | Some (major, minor) -> major > 0 || (major = 0 && minor >= 34)
+          | None -> false))
+
+(* the 0.34 auto-check attribution is unconditional on witness
+   candidates. A false declared invariant in a module with no candidate is a
+   named QL010 fail, and the not-evaluated note never shares the report with
+   it. *)
+let test_full_auto_inv_no_witness () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "full_auto_inv_no_witness" (fun result ->
+        let findings = result.Lint.report.Report.findings in
+        Alcotest.(check bool) "QL010 names the violated invariant" true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL010
+               && f.Finding.severity = Finding.Fail
+               && has_substring f.Finding.message "`bad`")
+             findings);
+        Alcotest.(check bool) "the not-evaluated note is absent" false
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL010
+               && has_substring f.Finding.message "was not evaluated")
+             findings);
+        let doc = Report.json result.Lint.report in
+        Alcotest.(check (option string)) "the QL010 row is a fail" (Some "fail")
+          (status_of_check doc "QL010"))
+
+(* one declaration, one verdict row. The auto-check failure and the
+   "not evaluated" note never coexist for the same report, and the
+   observation drive's attribution does not add a second row. *)
+let test_full_auto_inv_single_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "full_auto_inv_observed" (fun result ->
+        let ql010 =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.check = Finding.QL010)
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "exactly one QL010 finding" 1
+          (List.length ql010);
+        Alcotest.(check bool) "it names the violated invariant" true
+          (has_substring (List.hd ql010).Finding.message "`bad`");
+        Alcotest.(check bool) "the not-evaluated note is absent" false
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL010
+               && has_substring f.Finding.message "was not evaluated")
+             ql010);
+        Alcotest.(check int) "the named failure exits 1" 1
+          result.Lint.report.Report.exit_code)
+
+(* an imported invariant that fails is attributed to the audited unit,
+   naming the module it came from - the false "main-module invariant" scope is
+   gone. *)
+let test_full_auto_inv_imported_fail () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "full_auto_inv_imported_fail" (fun result ->
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "FullImportedFail")
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the row is a fail" true
+          (row.Finding.severity = Finding.Fail);
+        Alcotest.(check bool) "it names the invariant and its declaring module"
+          true
+          (has_substring row.Finding.message
+             "`libbad` (imported from FullImportedLibFail)");
+        Alcotest.(check bool) "the false main-module scope is gone" false
+          (has_substring row.Finding.message "main-module");
+        let doc = Report.json result.Lint.report in
+        Alcotest.(check (option string)) "the entry module's QL010 row is a fail"
+          (Some "fail")
+          (status_of_check_in doc "QL010" "FullImportedFail"))
+
+(* an imported-only invariant the auto-check evaluated and passed is a
+   pass naming it - never the not-evaluated note. The info severity is what
+   keeps the row out of a `--fail-on=warn` red. *)
+let test_full_auto_inv_imported_only_pass () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "full_auto_inv_imported_ok" (fun result ->
+        let findings = result.Lint.report.Report.findings in
+        let entry_rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "FullImportedOk")
+            findings
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length entry_rows);
+        let row = List.hd entry_rows in
+        Alcotest.(check bool) "the not-evaluated note is absent" false
+          (has_substring row.Finding.message "was not evaluated");
+        Alcotest.(check bool) "the row is an info, never a warn" true
+          (row.Finding.severity = Finding.Info);
+        Alcotest.(check bool) "the pass names the evaluated invariant" true
+          (has_substring row.Finding.message
+             "invariant `libok` (imported from FullImportedLibOk) holds at the \
+              initial state");
+        let doc = Report.json result.Lint.report in
+        Alcotest.(check (option string))
+          "the entry module's QL010 row is a pass" (Some "pass")
+          (status_of_check_in doc "QL010" "FullImportedOk"))
+
+(* a supplied --invariant name resolves over the audited unit, the same
+   program scope as the 0.34 auto-check. A multi-module spec whose supplied
+   name declares an invariant in an imported module is evaluated and
+   reported - naming the declaring module - never the module-local exit 2. *)
+let test_full_supplied_inv_imported () =
+  with_full ~invariants:[ "libbad" ] "supplied_inv_imported_fail" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "SuppliedInvFail")
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is a fail" true
+        (row.Finding.severity = Finding.Fail);
+      Alcotest.(check bool) "it names the invariant and its declaring module"
+        true
+        (has_substring row.Finding.message
+           "`libbad` (imported from SuppliedInvLibFail)");
+      Alcotest.(check int) "the named failure exits 1, never 2" 1
+        result.Lint.report.Report.exit_code)
+
+(* refusal wording: a supplied name that resolves nowhere names no
+   invariant of the audited unit - the audited unit is the searched surface,
+   not the entry module alone. *)
+let test_full_supplied_inv_unresolved () =
+  if not (quint_available ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "nosuchinv" ] }
+        (fixture_path "full_clean")
+    with
+    | Ok _ -> failf "an unresolvable supplied name must be refused"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        Alcotest.(check bool) "the refusal names the audited unit" true
+          (has_substring text "names no invariant of the audited unit")
+
+(* an imported-only set a SUPPLIED name evaluates and passes
+   is reported the same way the auto-check pass is - a pass naming what was
+   evaluated. Before the fix a supplied name suppressed the row and the report
+   showed a bare pass naming nothing. *)
+let test_full_supplied_inv_imported_pass () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full ~invariants:[ "libok" ] "supplied_inv_imported_ok" (fun result ->
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "SuppliedInvOk")
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the row is an info, never a warn" true
+          (row.Finding.severity = Finding.Info);
+        Alcotest.(check bool) "the pass names the evaluated invariant" true
+          (has_substring row.Finding.message
+             "invariant `libok` (imported from SuppliedInvLibOk) holds at the \
+              initial state");
+        let doc = Report.json result.Lint.report in
+        Alcotest.(check (option string))
+          "the entry module's QL010 row is a pass" (Some "pass")
+          (status_of_check_in doc "QL010" "SuppliedInvOk"))
+
+(* The same symmetry when the supplied name is the ONLY evaluator: quint's
+   auto-check checks declared `invariant`s, so an imported nullary `val` is
+   evaluated by the supplied drive alone. The row names it and does not claim
+   the auto-check evaluated it. Runs under both quint pins. *)
+let test_full_supplied_inv_val_pass () =
+  with_full ~invariants:[ "libval" ] "supplied_inv_val_ok" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "SuppliedInvValOk")
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info, never a warn" true
+        (row.Finding.severity = Finding.Info);
+      Alcotest.(check bool) "the pass names the evaluated declaration" true
+        (has_substring row.Finding.message
+           "invariant `libval` (imported from SuppliedInvValLib) holds at the \
+            initial state");
+      Alcotest.(check bool) "the supplied drive is not reported as the auto-check"
+        false (has_substring row.Finding.message "auto-checked"))
+
+(* a library module with no `init` action cannot host a supplied
+   name, so resolution skips it instead of failing the whole audit. The entry
+   module still evaluates the name and reports its violation. Before the fix
+   the library's unit failed to resolve it and the report was suppressed with
+   exit 2. *)
+let test_full_supplied_lib_without_init () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full ~invariants:[ "safety" ] "supplied_lib_no_init" (fun result ->
+        Alcotest.(check int) "the violation exits 1, never 2" 1
+          result.Lint.report.Report.exit_code;
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "SuppliedLibNoInit")
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the row is a fail" true
+          (row.Finding.severity = Finding.Fail);
+        check_has_substring "the row names the local declaration"
+          "invariant `safety` is false at the initial state"
+          row.Finding.message;
+        Alcotest.(check bool) "no imported attribution" false
+          (has_substring row.Finding.message "imported from"))
+
+(* a drivable sibling whose unit lacks the
+   supplied name does not veto the run. The audit drives the module whose unit
+   provides the name (per-unit drive, per-unit report); the sibling reports,
+   about its own unit, that no supplied name resolves there. Before the fix the
+   sibling's resolution refusal suppressed the whole audit with exit 2 and no
+   report. The quint oracle decides the drive question: the declaring module's
+   drive executes, the sibling's drive refuses (QNT404, name not found) - the
+   sibling's only relationship to the name is not having it. Runs under both
+   quint pins. *)
+let test_full_supplied_drivable_sibling_lacks () =
+  with_full ~invariants:[ "safety" ] "supplied_sibling_lacks" (fun result ->
+      Alcotest.(check int) "the run is not vetoed: exits 1" 1
+        result.Lint.report.Report.exit_code;
+      let rows module_name =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = module_name)
+          result.Lint.report.Report.findings
+      in
+      let driver_rows = rows "SuppliedSiblingLacks" in
+      Alcotest.(check int) "one QL010 row on the declaring module" 1
+        (List.length driver_rows);
+      let driver_row = List.hd driver_rows in
+      Alcotest.(check bool) "the declaring module's row is a fail" true
+        (driver_row.Finding.severity = Finding.Fail);
+      check_has_substring "the declaring module evaluates its own declaration"
+        "invariant `safety` is false at the initial state"
+        driver_row.Finding.message;
+      let sibling_rows = rows "SuppliedSiblingLacksLib" in
+      Alcotest.(check int) "one QL010 row on the sibling" 1
+        (List.length sibling_rows);
+      let sibling_row = List.hd sibling_rows in
+      Alcotest.(check bool) "the sibling's row is the not-evaluated note" true
+        (sibling_row.Finding.severity = Finding.Warn);
+      check_has_substring
+        "the sibling states its own unit hosted no supplied name"
+        "no supplied `--invariant` name resolves in the audited unit's scope"
+        sibling_row.Finding.message;
+      Alcotest.(check bool) "the refusal wording is gone" false
+        (has_substring result.Lint.human
+           "names no invariant of the audited unit"))
+
+(* The multi-unit rule, pinned in a file where TWO drivable units declare the
+   supplied name: per-unit drive, per-unit report - each unit evaluates its
+   own declaration. A local pass reports no row (the plain-pass rule), a local
+   fail names its declaration; no unit answers for the other. Runs under both
+   quint pins. *)
+let test_full_supplied_two_declaring () =
+  with_full ~invariants:[ "safety" ] "supplied_two_declaring" (fun result ->
+      Alcotest.(check int) "the local failure exits 1" 1
+        result.Lint.report.Report.exit_code;
+      let rows module_name =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = module_name)
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check int)
+        "the passing local declaration reports no row (plain pass)" 0
+        (List.length (rows "SuppliedTwoDeclaringA"));
+      let fail_rows = rows "SuppliedTwoDeclaringB" in
+      Alcotest.(check int) "one QL010 row on the failing unit" 1
+        (List.length fail_rows);
+      let fail_row = List.hd fail_rows in
+      Alcotest.(check bool) "the failing unit's row is a fail" true
+        (fail_row.Finding.severity = Finding.Fail);
+      check_has_substring "the failing unit evaluates its own declaration"
+        "invariant `safety` is false at the initial state"
+        fail_row.Finding.message;
+      Alcotest.(check bool) "no cross-unit attribution" false
+        (has_substring fail_row.Finding.message "imported from"))
+
+let report_dedup_removed doc =
+  let dedup = json_field "dedup" doc in
+  match json_field "removed" dedup with
+  | `Int n -> n
+  | _ -> failf "dedup.removed is not an integer"
+
+(* a module's QL010 verdict is what that module's own
+   drive observed, never a pass produced by collapsing a finding another module
+   emitted too. Two audited modules import the same library and each drives the
+   same failing imported declaration, so the two findings agree on every dedup
+   key field. The report-wide dedup still collapses the row in the flat findings
+   list - the schema's own key - and both modules' rows fail. Before the fix the
+   losing module's row read `pass` while quint reported the violation for it.
+   Runs under both quint pins. *)
+let test_full_shared_import_both_fail () =
+  with_full ~invariants:[ "bad" ] "shared_import_fail" (fun result ->
+      Alcotest.(check int) "each unit's violation exits 1" 1
+        result.Lint.report.Report.exit_code;
+      let doc = Report.json result.Lint.report in
+      List.iter
+        (fun module_name ->
+          Alcotest.(check (option string))
+            (module_name ^ " reports its own failure")
+            (Some "fail")
+            (status_of_check_in doc "QL010" module_name))
+        [ "SharedImportFailA"; "SharedImportFailB" ];
+      Alcotest.(check int) "the identical rows still collapse in the flat list"
+        1 (report_dedup_removed doc);
+      let flat =
+        List.filter
+          (fun (f : Finding.finding) -> f.Finding.check = Finding.QL010)
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check bool) "the flat list keeps one row for the shared failure"
+        true
+        (List.exists
+           (fun (f : Finding.finding) ->
+             f.Finding.module_name = "SharedImportFailA"
+             || f.Finding.module_name = "SharedImportFailB")
+           flat))
+
+(* The 0.34 auto-check shape of the same defect: two units each drive their own
+   `init`, quint checks the same imported invariant in both, and the two
+   violations are identical. Both rows fail; the flat list keeps one row. *)
+let test_full_shared_import_auto_both_fail () =
+  if not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "shared_import_auto_fail" (fun result ->
+        Alcotest.(check int) "the auto-checked violations exit 1" 1
+          result.Lint.report.Report.exit_code;
+        let doc = Report.json result.Lint.report in
+        List.iter
+          (fun module_name ->
+            Alcotest.(check (option string))
+              (module_name ^ " reports its own failure")
+              (Some "fail")
+              (status_of_check_in doc "QL010" module_name))
+          [ "SharedImportAutoFailA"; "SharedImportAutoFailB" ];
+        Alcotest.(check int)
+          "the identical rows still collapse in the flat list" 1
+          (report_dedup_removed doc))
+
+(* The adjacent shape: two units import libraries that declare the same name and
+   only one unit's declaration fails. Their findings never share a dedup key, so
+   the verdicts are pass and fail - the guard against answering a duplicate with
+   duplicate suppression. Runs under both quint pins. *)
+let test_full_shared_import_one_fail () =
+  with_full ~invariants:[ "bad" ] "shared_import_one_fail" (fun result ->
+      let doc = Report.json result.Lint.report in
+      Alcotest.(check (option string)) "the failing unit reports a fail"
+        (Some "fail")
+        (status_of_check_in doc "QL010" "SharedImportOneFailA");
+      Alcotest.(check (option string)) "the passing unit reports a pass"
+        (Some "pass")
+        (status_of_check_in doc "QL010" "SharedImportOneFailB");
+      Alcotest.(check int) "nothing collapses when the rows differ" 0
+        (report_dedup_removed doc))
+
+(* The same shape with a nullary `val`, so the cell runs under both pins. *)
+let test_full_supplied_lib_without_init_val () =
+  with_full ~invariants:[ "safety" ] "supplied_lib_no_init_val" (fun result ->
+      Alcotest.(check int) "the violation exits 1, never 2" 1
+        result.Lint.report.Report.exit_code;
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "SuppliedLibNoInitVal")
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is a fail" true
+        (row.Finding.severity = Finding.Fail);
+      check_has_substring "the row names the local declaration"
+        "invariant `safety` is false at the initial state" row.Finding.message;
+      Alcotest.(check bool) "no imported attribution" false
+        (has_substring row.Finding.message "imported from"))
+
+(* the library module declares a nullary `val init` - a declaration
+   quint's own drive refuses (QNT501). Hostability requires an `init` ACTION,
+   so the library cannot host a supplied name and resolution skips it; the
+   entry module evaluates the supplied name and reports its violation. Before
+   the fix the library read as hostable on the name alone and the audit died
+   with a usage error (`names no invariant of the audited unit`) that is
+   false for the entry that declares the name. The import is qualified: the
+   wildcard form puts the val in the entry's own namespace, where quint
+   refuses the whole file at parse (measured on both pins). *)
+let test_full_supplied_lib_val_init () =
+  with_full ~invariants:[ "safety" ] "supplied_lib_val_init" (fun result ->
+      Alcotest.(check int) "the violation exits 1, never the old exit 2" 1
+        result.Lint.report.Report.exit_code;
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "SuppliedLibValInit")
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is a fail" true
+        (row.Finding.severity = Finding.Fail);
+      check_has_substring "the row names the local declaration"
+        "invariant `safety` is false at the initial state" row.Finding.message;
+      let lib_rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL007
+            && f.Finding.module_name = "SuppliedLibValInitLib"
+            && f.Finding.severity = Finding.Fail)
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check bool) "the library's refused val init is surfaced" true
+        (List.exists
+           (fun (f : Finding.finding) ->
+             has_substring f.Finding.message "QNT501")
+           lib_rows))
+
+(* hostability is the audited unit's property. An entry whose `init`
+   is unqualified-imported from a sibling file is drivable, so supplied-name
+   resolution evaluates the name. The row names the imported declaration; the
+   module never takes the note that claims no name was supplied. *)
+let test_full_supplied_unit_imported_init () =
+  with_full ~invariants:[ "safety" ] "unit_init_entry" (fun result ->
+      Alcotest.(check int) "the violation exits 1, never 2" 1
+        result.Lint.report.Report.exit_code;
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "UnitInitEntry")
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is a fail" true
+        (row.Finding.severity = Finding.Fail);
+      check_has_substring "the row names the imported declaration"
+        "invariant `safety` (imported from UnitInitLib) is false at the initial \
+         state"
+        row.Finding.message;
+      Alcotest.(check bool) "the entry never claims no name was supplied" false
+        (has_substring row.Finding.message
+           "no `--invariant` declaration was supplied"))
+
+(* the search stops at the direct unqualified imports.
+   quint does not re-export an import, so an `init` two hops away cannot drive
+   the entry; the entry states that its init established no state and never
+   evaluates the name. The middle module, one hop from the leaf, is hostable
+   and evaluates the imported declaration. *)
+let test_full_supplied_two_hop_init_not_hostable () =
+  with_full ~invariants:[ "deepok" ] "unit_two_hop_entry" (fun result ->
+      Alcotest.(check int) "the file exits 1" 1
+        result.Lint.report.Report.exit_code;
+      let rows module_name =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = module_name)
+          result.Lint.report.Report.findings
+      in
+      let entry_rows = rows "UnitTwoHopEntry" in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length entry_rows);
+      let entry_row = List.hd entry_rows in
+      check_has_substring "the entry states its init established no state"
+        "init did not establish a state" entry_row.Finding.message;
+      Alcotest.(check bool) "the entry never evaluates the two-hop name" false
+        (has_substring entry_row.Finding.message "deepok");
+      let mid_rows = rows "UnitTwoHopMid" in
+      Alcotest.(check int) "one QL010 row on the middle module" 1
+        (List.length mid_rows);
+      check_has_substring "the middle module evaluates the imported name"
+        "invariant `deepok` (imported from UnitTwoHopLeaf) is false at the \
+         initial state"
+        (List.hd mid_rows).Finding.message)
+
+(* A qualified import confers no hostability: its declarations stay outside
+   the unit. The entry has no init to drive, so the
+   supplied name is not evaluated there and the init error stays loud. *)
+let test_full_supplied_qualified_init_not_hostable () =
+  with_full ~invariants:[ "shared" ] "unit_qual_init_entry" (fun result ->
+      Alcotest.(check int) "the file exits 1" 1
+        result.Lint.report.Report.exit_code;
+      let findings = result.Lint.report.Report.findings in
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "UnitQualInitEntry")
+          findings
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      check_has_substring "the entry states its init established no state"
+        "init did not establish a state" row.Finding.message;
+      Alcotest.(check bool) "the entry never evaluates the qualified name"
+        false (has_substring row.Finding.message "shared");
+      Alcotest.(check bool) "the init error is loud" true
+        (List.exists
+           (fun (f : Finding.finding) ->
+             f.Finding.check = Finding.QL007
+             && f.Finding.module_name = "UnitQualInitEntry"
+             && has_substring f.Finding.message "init raises an error")
+           findings))
+
+(* a local `init` keeps the entry hostable, and a
+   same-named declaration that is unqualified elsewhere in the file (the
+   sibling's unit carries it through its own import) never answers for the
+   entry. The sibling reports the name as an imported pass. *)
+let test_full_supplied_shadow_local_init () =
+  with_full ~invariants:[ "safety" ] "unit_shadow_local" (fun result ->
+      Alcotest.(check int) "the entry violation exits 1" 1
+        result.Lint.report.Report.exit_code;
+      let findings = result.Lint.report.Report.findings in
+      let rows module_name =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = module_name)
+          findings
+      in
+      let entry_rows = rows "UnitShadowEntry" in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length entry_rows);
+      let entry_row = List.hd entry_rows in
+      Alcotest.(check bool) "the entry's row is a fail" true
+        (entry_row.Finding.severity = Finding.Fail);
+      check_has_substring "the entry's own declaration is the subject"
+        "invariant `safety` is false at the initial state"
+        entry_row.Finding.message;
+      Alcotest.(check bool) "the sibling is never the attribution" false
+        (has_substring entry_row.Finding.message "imported from");
+      let sibling_rows = rows "UnitShadowSibling" in
+      Alcotest.(check int) "one QL010 row on the sibling" 1
+        (List.length sibling_rows);
+      check_has_substring "the sibling reports the imported pass"
+        "invariant `safety` (imported from UnitShadowLib) holds at the initial \
+         state"
+        (List.hd sibling_rows).Finding.message)
+
+(* The leniency's boundary: a drivable sibling declares the same name. The
+   entry's supplied resolution stays module-local, so the entry's own
+   declaration is evaluated and the sibling's passing one never answers for
+   it. *)
+let test_full_supplied_shadow_hostability () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full ~invariants:[ "safety" ] "supplied_shadow_hostability"
+      (fun result ->
+        Alcotest.(check int) "the entry violation exits 1" 1
+          result.Lint.report.Report.exit_code;
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "SuppliedShadowHost")
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the row is a fail" true
+          (row.Finding.severity = Finding.Fail);
+        check_has_substring "the entry's own declaration is the subject"
+          "invariant `safety` is false at the initial state"
+          row.Finding.message;
+        Alcotest.(check bool) "the sibling is never the attribution" false
+          (has_substring row.Finding.message "imported from");
+        let doc = Report.json result.Lint.report in
+        Alcotest.(check (option string)) "the sibling passes on its own"
+          (Some "pass")
+          (status_of_check_in doc "QL010" "SuppliedShadowHostLib"))
+
+(* the wildcard instance import (`import M(c = 1).*`) reaches the
+   library's names without a prefix, so its declarations are in the audited
+   unit. A supplied name declared there is evaluated and its violation is
+   reported with the declaring module, never the usage error that claims the
+   name is outside the unit. *)
+let test_full_instance_wild_supplied () =
+  with_full ~invariants:[ "cap" ] "instance_wild_supplied" (fun result ->
+      Alcotest.(check int) "the violation exits 1, never 2" 1
+        result.Lint.report.Report.exit_code;
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "InstanceWildEntry")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is a fail" true
+        (row.Finding.severity = Finding.Fail);
+      check_has_substring "the row names the instance-imported declaration"
+        "invariant `cap` (imported from InstanceWildLib) is false at the \
+         initial state" row.Finding.message)
+
+(* the entry declares no `init`, and
+   the run it drives arrives through the wildcard instance import. The unit is
+   hostable, so the supplied name is evaluated and named as a pass. Before the
+   fix the entry was skipped and reported that no name had been supplied. *)
+let test_full_instance_wild_init () =
+  with_full ~invariants:[ "cap" ] "instance_wild_init" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "InstanceWildInitEntry")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info pass" true
+        (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the instance-imported declaration"
+        "invariant `cap` (imported from InstanceWildInitLib) holds at the \
+         initial state" row.Finding.message;
+      Alcotest.(check bool) "the entry never claims no name was supplied" false
+        (has_substring row.Finding.message
+           "no `--invariant` declaration was supplied"))
+
+(* the auto-check pass row names the
+   instance-imported module. Before the fix the same row reported that the
+   declaring module was not resolved. *)
+let test_full_instance_wild_auto_attribution () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "instance_wild_inv_auto" (fun result ->
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "InstanceWildInvEntry")
+            (findings_of result)
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the row is an info pass" true
+          (row.Finding.severity = Finding.Info);
+        check_has_substring "the pass names the instance-imported module"
+          "invariant `cap` (imported from InstanceWildInvLib) holds at the \
+           initial state (auto-checked by quint 0.34)"
+          row.Finding.message;
+        Alcotest.(check bool) "the attribution is resolved" false
+          (has_substring row.Finding.message "declaring module not resolved");
+        Alcotest.(check bool) "the unit census sees the declaration" false
+          (has_substring row.Finding.message "was not evaluated"))
+
+(* The exclusion side of the import-form matrix: an aliased import and an
+   aliased instance import reach their declarations only through the alias
+   prefix, so a supplied name they declare stays outside the audited unit and
+   the resolution refuses it. *)
+let test_full_import_alias_excluded () =
+  if not (quint_available ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "shared" ] }
+        (fixture_path "import_alias_excluded")
+    with
+    | Ok _ -> failf "an alias-only declaration must stay outside the unit"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        Alcotest.(check bool) "the refusal names the audited unit" true
+          (has_substring text "names no invariant of the audited unit")
+
+(* a re-export (`export Lib.*` in a module the entry imports
+   unqualified) reaches the library's names without a prefix, so its
+   declarations are in the audited unit. A supplied name declared there is
+   evaluated and its violation is reported with the declaring module, never
+   the usage error that claims the name is outside the unit. *)
+let test_full_export_reexport_supplied () =
+  with_full ~invariants:[ "cap" ] "export_wild_supplied" (fun result ->
+      Alcotest.(check int) "the violation exits 1, never 2" 1
+        result.Lint.report.Report.exit_code;
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "ExportWildEntry")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is a fail" true
+        (row.Finding.severity = Finding.Fail);
+      check_has_substring "the row names the re-exported declaration"
+        "invariant `cap` (imported from ExportWildLib) is false at the \
+         initial state" row.Finding.message)
+
+(* the entry declares no `init`, and
+   the run it drives arrives through the re-export. The unit is hostable, so
+   the supplied name is evaluated and named as a pass. Before the fix the
+   entry was skipped and reported that no name had been supplied. *)
+let test_full_export_reexport_init () =
+  with_full ~invariants:[ "cap" ] "export_init_hosted" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "ExportInitEntry")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info pass" true
+        (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the re-exported declaration"
+        "invariant `cap` (imported from ExportInitLib) holds at the initial \
+         state" row.Finding.message;
+      Alcotest.(check bool) "the entry never claims no name was supplied" false
+        (has_substring row.Finding.message
+           "no `--invariant` declaration was supplied"))
+
+(* the auto-check pass row names the
+   module the re-export reaches. Before the fix the same row reported that the
+   declaring module was not resolved. *)
+let test_full_export_auto_attribution () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "export_inv_auto" (fun result ->
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "ExportInvEntry")
+            (findings_of result)
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the row is an info pass" true
+          (row.Finding.severity = Finding.Info);
+        check_has_substring "the pass names the re-exported module"
+          "invariant `cap` (imported from ExportInvLib) holds at the initial \
+           state (auto-checked by quint 0.34)"
+          row.Finding.message;
+        Alcotest.(check bool) "the attribution is resolved" false
+          (has_substring row.Finding.message "declaring module not resolved");
+        Alcotest.(check bool) "the unit census sees the declaration" false
+          (has_substring row.Finding.message "was not evaluated"))
+
+(* quint resolves a re-export chain, so the
+   audited unit follows it and a supplied name declared at the leaf is
+   evaluated and named. Before the fix the entry claimed no name was
+   supplied. *)
+let test_full_export_chain_supplied () =
+  with_full ~invariants:[ "cap" ] "export_chain3" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "ExportChainEntry")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info pass" true
+        (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the leaf module"
+        "invariant `cap` (imported from ExportChainBaz) holds at the initial \
+         state" row.Finding.message;
+      Alcotest.(check bool) "the entry never claims no name was supplied" false
+        (has_substring row.Finding.message
+           "no `--invariant` declaration was supplied"))
+
+(* an export written against a qualified
+   alias (`import Lib as Q` and `export Q.*`) reaches the library's names
+   without a prefix, so the aliased module joins the unit even though a
+   direct qualified import on its own confers nothing. *)
+let test_full_export_alias_supplied () =
+  with_full ~invariants:[ "cap" ] "export_alias_qualified" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "ExportAliasEntry")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info pass" true
+        (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the aliased module"
+        "invariant `cap` (imported from ExportAliasLib) holds at the initial \
+         state" row.Finding.message;
+      Alcotest.(check bool) "the entry never claims no name was supplied" false
+        (has_substring row.Finding.message
+           "no `--invariant` declaration was supplied"))
+
+(* the collision between a top-level module named Q and the alias Q of
+   `import Lib as Q`. quint resolves the export's Q through the module-local
+   alias, so the audit follows the alias and never the same-named top-level
+   module. Before the fix the unit lost the library, the supplied name silently
+   became the false no-name note, and the aliased module appeared in no row. *)
+let test_full_export_alias_shadow_supplied () =
+  with_full ~invariants:[ "cap" ] "export_alias_shadow" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "ExportShadowEntry")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info pass" true
+        (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the aliased module"
+        "invariant `cap` (imported from ExportShadowLib) holds at the initial \
+         state" row.Finding.message;
+      Alcotest.(check bool) "the entry never claims no name was supplied" false
+        (has_substring row.Finding.message
+           "no `--invariant` declaration was supplied");
+      Alcotest.(check bool) "the top-level collision module never answers" false
+        (has_substring row.Finding.message "imported from Q"))
+
+(* the same collision without a re-export. quint does not
+   resolve the module-local alias at the entry, so neither the alias's module
+   nor the top-level Q joins the unit. A unit that gained either would report a
+   supplied-name reading for the entry; the contracted hostability skip stands. *)
+let test_full_export_alias_shadow_nonexport () =
+  with_full ~invariants:[ "cap" ] "export_alias_shadow_nonexport" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "ExportShadowEntry")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is the hostability skip" true
+        (row.Finding.severity = Finding.Warn);
+      Alcotest.(check bool) "the entry reports no supplied-name reading" false
+        (has_substring row.Finding.message "invariant `cap`");
+      Alcotest.(check bool) "the aliased module never answers for the entry"
+        false
+        (has_substring row.Finding.message
+           "invariant `cap` (imported from ExportShadowLib)");
+      Alcotest.(check bool) "the top-level collision module never answers" false
+        (has_substring row.Finding.message "invariant `cap` (imported from Q)"))
+
+(* a NAMED re-export beside an unre-exported sibling. The named
+   admission is name-granular, so the sibling stays outside the unit while the
+   re-exported name still joins it: the supplied name is evaluated and named
+   with its declaring module. *)
+let test_full_export_named_supplied () =
+  with_full ~invariants:[ "okname" ] "export_named_subset" (fun result ->
+      let rows =
+       List.filter
+         (fun (f : Finding.finding) ->
+           f.Finding.check = Finding.QL010
+           && f.Finding.module_name = "ExportNamedEntry")
+         (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+       (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info pass" true
+       (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the declaring module"
+       "invariant `okname` (imported from ExportNamedLib) holds at the initial \
+        state" row.Finding.message;
+      Alcotest.(check bool) "the sibling never answers" false
+       (has_substring row.Finding.message "`cap`"))
+
+(* the named export's only evaluable declaration is the one it
+   names, so the name-granular admission and quint's own resolution agree. *)
+let test_full_export_named_only () =
+  with_full ~invariants:[ "okname" ] "export_named_resolvable" (fun result ->
+      let rows =
+       List.filter
+         (fun (f : Finding.finding) ->
+           f.Finding.check = Finding.QL010
+           && f.Finding.module_name = "ExportNamedOkEntry")
+         (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+       (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info pass" true
+       (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the declaring module"
+       "invariant `okname` (imported from ExportNamedOkLib) holds at the \
+        initial state" row.Finding.message)
+
+(* The wildcard route: a wildcard re-export provides the names the
+   module it names provides, and a named hop beneath it provides one name. The
+   chain still resolves the name it does provide at the entry. *)
+let test_full_export_wild_indirect_supplied () =
+  with_full ~invariants:[ "okname" ] "export_wild_indirect" (fun result ->
+      let rows =
+       List.filter
+         (fun (f : Finding.finding) ->
+           f.Finding.check = Finding.QL010
+           && f.Finding.module_name = "ExportWildIndirectEntry")
+         (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+       (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the row is an info pass" true
+       (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the declaring module"
+       "invariant `okname` (imported from ExportWildIndirectLib) holds at the \
+        initial state" row.Finding.message)
+
+(* the census counts `invariant` declarations, so a unit of nullary
+   vals takes the not-evaluated row. Each val is evaluable when a supplied name
+   asks for it, which is the separate reading the row does not describe. *)
+let test_full_note_val_only_unit () =
+  with_full "note_val_only_unit" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "NoteValOnly")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the census row is a warn" true
+        (row.Finding.severity = Finding.Warn);
+      check_has_substring "the census wording is quoted"
+        "no `--invariant` declaration was supplied" row.Finding.message)
+
+(* the same unit evaluates a nullary val when the name
+   is supplied, so the note's claim is about the auto-check census only. *)
+let test_full_val_only_unit_supplied () =
+  with_full ~invariants:[ "va" ] "note_val_only_unit" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = "NoteValOnly")
+          (findings_of result)
+      in
+      Alcotest.(check int) "one QL010 row on the entry module" 1
+        (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the supplied reading is an info pass" true
+        (row.Finding.severity = Finding.Info);
+      check_has_substring "the pass names the supplied val"
+        "invariant `va` (imported from NoteValLibA) holds at the initial state"
+        row.Finding.message)
+
+(* a parse-only declaration outside the audited unit stops the init
+   run, so the entry takes the run wording of the not-evaluated row while QL007
+   carries the typecheck error. QP005 rows are the audited module's own
+   declarations, so none of them discloses the failure. *)
+let test_full_note_out_of_unit_parseonly () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "note_parseonly_sibling" (fun result ->
+        let findings = findings_of result in
+        let entry_rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "NoteParseonlyEntry")
+            findings
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length entry_rows);
+        let row = List.hd entry_rows in
+        Alcotest.(check bool) "the run row is a warn" true
+          (row.Finding.severity = Finding.Warn);
+        check_has_substring "the run wording is quoted"
+          "init did not establish a state" row.Finding.message;
+        Alcotest.(check bool) "the entry's init error is loud" true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL007
+               && f.Finding.module_name = "NoteParseonlyEntry"
+               && has_substring f.Finding.message "QNT000")
+             findings);
+        Alcotest.(check bool)
+          "no QP005 row of the entry discloses the declaration" false
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QP005
+               && f.Finding.module_name = "NoteParseonlyEntry"
+               && has_substring f.Finding.message "`pi`")
+             findings))
+
+(* no module in the file has an `init` to drive, so no supplied name
+   can be evaluated: resolution fails with the contracted usage error rather
+   than skipping every module silently. See the invariant_usage_error block
+   below, where the helper is defined. *)
+
+(* the pass row names a module the entry imports. An
+   unrelated module declaring the same name is never the attribution, whatever
+   program order puts first. *)
+let test_full_shadow_attrib_pass () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "shadow_attrib_pass" (fun result ->
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "ShadowAttribPass")
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the row is a pass" true
+          (row.Finding.severity = Finding.Info);
+        check_has_substring "the row names the imported declaration"
+          "invariant `dup` (imported from ShadowAttribUsedLib) holds at the \
+           initial state" row.Finding.message;
+        Alcotest.(check bool) "the unrelated module is never named" false
+          (has_substring row.Finding.message "ShadowAttribUnrelatedLib"))
+
+(* a pass row fires for an imported-only set. A
+   local-only passing set reports a plain pass with no QL010 row. *)
+let test_full_local_only_pass_is_plain () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "local_pass_only" (fun result ->
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "LocalPassOnly")
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "a local-only pass names nothing" 0
+          (List.length rows);
+        let doc = Report.json result.Lint.report in
+        Alcotest.(check (option string)) "the row is a plain pass"
+          (Some "pass")
+          (status_of_check_in doc "QL010" "LocalPassOnly"))
+
+(* A mixed local and imported passing set contains a local declaration, so it
+   reports a plain pass as well. *)
+let test_full_mixed_pass_is_plain () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "local_mixed_pass" (fun result ->
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "LocalMixedPass")
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "a mixed pass names nothing" 0 (List.length rows);
+        let doc = Report.json result.Lint.report in
+        Alcotest.(check (option string)) "the row is a plain pass"
+          (Some "pass")
+          (status_of_check_in doc "QL010" "LocalMixedPass"))
+
+(* The supplied-name census is the audited unit's invariant set: a qualified
+   import (`import M`) pulls its declarations in under the `M::` prefix, which
+   the drive for the entry module cannot resolve, so a name declared only
+   through a qualified import is refused as naming no invariant of the audited
+   unit - never accepted and then failed by the drive. *)
+let test_full_supplied_inv_qualified_refused () =
+  if not (quint_available ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "dup" ] }
+        (fixture_path "supplied_inv_qualified")
+    with
+    | Ok _ -> failf "a qualified-import declaration must not resolve as a supplied name"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        Alcotest.(check bool) "the refusal names the audited unit" true
+          (has_substring text "names no invariant of the audited unit");
+        Alcotest.(check bool) "the drive never ran the unresolvable name" false
+          (has_substring text "did not execute")
+
+(* The note's census: a unit whose only invariant declarations arrive through
+   qualified imports declares no evaluable invariant in its own set, so QL010
+   takes the not-evaluated note rather than a pass row or a silent pass. *)
+let test_full_qualified_import_note () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "qualified_inv_only" (fun result ->
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.module_name = "QualifiedInvOnly")
+            result.Lint.report.Report.findings
+        in
+        Alcotest.(check int) "one QL010 row on the entry module" 1
+          (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the not-evaluated note is stated" true
+          (has_substring row.Finding.message "was not evaluated");
+        Alcotest.(check bool) "the note is a warn, not an info" true
+          (row.Finding.severity = Finding.Warn);
+        Alcotest.(check bool) "nothing claims a qualified declaration was checked"
+          false (has_substring row.Finding.message "imported from");
+        let doc = Report.json result.Lint.report in
+        Alcotest.(check (option string)) "the QL010 row is a warn" (Some "warn")
+          (status_of_check_in doc "QL010" "QualifiedInvOnly"))
+
+(* The boundary: the not-evaluated note survives when the audited unit
+   declares no invariant at all - nothing local and nothing imported. *)
+let test_full_no_invariant_note () =
+  with_full "full_clean" (fun result ->
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) -> f.Finding.check = Finding.QL010)
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check int) "one QL010 row" 1 (List.length rows);
+      let row = List.hd rows in
+      Alcotest.(check bool) "the note is stated" true
+        (has_substring row.Finding.message "was not evaluated");
+      Alcotest.(check bool) "the note is a warn, not an info" true
+        (row.Finding.severity = Finding.Warn);
+      let doc = Report.json result.Lint.report in
+      Alcotest.(check (option string)) "the QL010 row is a warn" (Some "warn")
+        (status_of_check doc "QL010"))
+
+(* The auto-check message once carried a hardcoded release, so a 0.35-keyed
+   drive reported a 0.34 check. The wording is built from the drive label the
+   run took. *)
+let test_ql010_wording_keyed_on_drive () =
+  Alcotest.(check string) "a 0.35 release labels 0.35" "0.35"
+    (Run_checks.version_label "0.35.0");
+  Alcotest.(check string) "a 0.34.1 release labels 0.34" "0.34"
+    (Run_checks.version_label "0.34.1");
+  Alcotest.(check string) "a 1.0.0 release labels 1.0" "1.0"
+    (Run_checks.version_label "1.0.0");
+  Alcotest.(check string) "an unparseable release takes no version claim"
+    "the observed release" (Run_checks.version_label "garbage");
+  Alcotest.(check string) "the local message carries the drive"
+    "declared invariant `bad` is violated at the initial state (auto-checked by quint 0.35)"
+    (Run_checks.auto_check_wording ~drive_label:"0.35" Run_checks.Local "bad");
+  Alcotest.(check string) "the imported message names the declaring module"
+    "invariant `bad` (imported from lib) is violated at the initial state (auto-checked by quint 0.35)"
+    (Run_checks.auto_check_wording ~drive_label:"0.35"
+       (Run_checks.Imported "lib") "bad");
+  Alcotest.(check string) "the unresolved message states the audited unit"
+    "an invariant of the audited unit is violated at the initial state (auto-checked by quint 0.35): bad"
+    (Run_checks.auto_check_wording ~drive_label:"0.35" Run_checks.Unresolved
+       "bad")
+
+(* when the unit's IR cannot name the declaring
+   module, the pass row says so instead of naming an unrelated one. *)
+let test_pass_wording_unresolved () =
+  Alcotest.(check string)
+    "the unresolved pass states the missing attribution"
+    "invariant `dup` (declaring module not resolved) holds at the initial \
+     state (auto-checked by quint 0.34)"
+    (Run_checks.auto_check_pass_message ~drive_label:"0.34" ~auto_checked:true
+       [ { Run_checks.evaluated_name = "dup"; origin = Run_checks.Unresolved } ])
 
 (* A wrapper that drops --out-itf from run invocations: the coverage run
    passes (rc 0) but writes no evidence. *)
@@ -2804,8 +4847,154 @@ let invariant_usage_error name invariants =
 
 let test_full_invariant_name_missing () =
   let _stage, reason = invariant_usage_error "full_clean" [ "nope" ] in
-  check_has_substring "diagnostic names the missing declaration" "no declaration" reason;
+  check_has_substring "diagnostic names the audited unit"
+    "no invariant of the audited unit" reason;
   check_has_substring "diagnostic names the supplied name" "nope" reason
+
+(* a supplied name that resolves in NO
+   module of the file is still the contracted usage error (exit 2) - the
+   per-unit skip never hides a name the whole file lacks. *)
+let test_full_supplied_nowhere_still_usage_error () =
+  let _stage, reason =
+    invariant_usage_error "supplied_sibling_nowhere" [ "nosuch" ]
+  in
+  check_has_substring "the refusal names the audited unit"
+    "names no invariant of the audited unit" reason;
+  check_has_substring "the refusal names the supplied name" "nosuch" reason
+
+(* a nullary `val init` in the entry module
+   itself. The module is then not hostable - an `init` that is not an action
+   gives the drive no run to start (quint refuses the name, QNT501, measured
+   on both pins) - and no module in the file has an `init` action, so the
+   supplied name is the contracted usage error naming the module that cannot
+   host the run and the reason. Before the fix the audit read the val as
+   hostable, attempted the drive, and reported a QL007 row against the val
+   declaration. The exit-code convention is unchanged: this stays a usage
+   error under exit 2. *)
+let test_full_supplied_entry_val_init () =
+  let _stage, reason =
+    invariant_usage_error "supplied_entry_val_init" [ "safety" ]
+  in
+  check_has_substring "the refusal names the module that fails hostability"
+    "module `SuppliedEntryValInit` cannot host an invariant run" reason;
+  check_has_substring "the refusal states the qualifier reason"
+    "its `init` is a val declaration, not an action" reason;
+  Alcotest.(check bool) "the old false wording is gone" false
+    (has_substring reason "names no invariant of the audited unit")
+
+(* no module in the file has an `init` action, so no supplied name
+   can be evaluated: resolution fails with the contracted usage error rather
+   than skipping every module silently. The usage diagnostic names the module
+   that fails hostability and the reason - per-module truth, never a wording
+   that is false for the module it describes. *)
+let test_full_supplied_no_init_anywhere () =
+  let _stage, reason =
+    invariant_usage_error "supplied_no_init_anywhere" [ "safety" ]
+  in
+  check_has_substring "the refusal names the module that fails hostability"
+    "module `SuppliedNoInitAnywhere` cannot host an invariant run" reason;
+  check_has_substring "the refusal states the hostability reason"
+    "its audited unit has no `init` action" reason
+
+(* The named re-export admits the names quint resolves at the entry, never
+   the whole library. The unre-exported sibling `cap` stays outside the ENTRY's
+   audited unit, and the entry no longer refuses the run - the units whose
+   scope hosts the name drive it and report per-unit (the library's local
+   fail, the middle's imported fail), while the entry reports that its unit
+   hosts no supplied name. *)
+let test_full_export_named_sibling_outside () =
+  with_full ~invariants:[ "cap" ] "export_named_subset" (fun result ->
+      Alcotest.(check int) "the sibling violations exit 1" 1
+        result.Lint.report.Report.exit_code;
+      let rows module_name =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = module_name)
+          result.Lint.report.Report.findings
+      in
+      let lib_rows = rows "ExportNamedLib" in
+      Alcotest.(check int) "one QL010 row on the declaring library" 1
+        (List.length lib_rows);
+      let lib_row = List.hd lib_rows in
+      Alcotest.(check bool) "the library's row is a local fail" true
+        (lib_row.Finding.severity = Finding.Fail);
+      check_has_substring "the library evaluates its own declaration"
+        "invariant `cap` is false at the initial state" lib_row.Finding.message;
+      let mid_rows = rows "ExportNamedMid" in
+      Alcotest.(check int) "one QL010 row on the wildcard middle" 1
+        (List.length mid_rows);
+      check_has_substring "the middle names the imported declaration"
+        "invariant `cap` (imported from ExportNamedLib) is false at the \
+         initial state"
+        (List.hd mid_rows).Finding.message;
+      let entry_rows = rows "ExportNamedEntry" in
+      Alcotest.(check int) "one QL010 row on the entry" 1
+        (List.length entry_rows);
+      Alcotest.(check bool) "the entry's row is the not-evaluated note" true
+        ((List.hd entry_rows).Finding.severity = Finding.Warn);
+      Alcotest.(check bool) "the entry never evaluates cap" false
+        (has_substring (List.hd entry_rows).Finding.message "invariant `cap`"))
+
+(* The wildcard route: the leaf's sibling `cap` stays outside the entry's audited
+   unit, and the entry no longer refuses - the drivable units whose scope
+   hosts the name drive it and report per-unit, while the entry reports that
+   its unit hosts no supplied name. *)
+let test_full_export_wild_indirect_sibling () =
+  with_full ~invariants:[ "cap" ] "export_wild_indirect" (fun result ->
+      Alcotest.(check int) "the sibling violations exit 1" 1
+        result.Lint.report.Report.exit_code;
+      let rows module_name =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = module_name)
+          result.Lint.report.Report.findings
+      in
+      let lib_rows = rows "ExportWildIndirectLib" in
+      Alcotest.(check int) "one QL010 row on the declaring library" 1
+        (List.length lib_rows);
+      Alcotest.(check bool) "the library's row is a fail" true
+        ((List.hd lib_rows).Finding.severity = Finding.Fail);
+      let entry_rows = rows "ExportWildIndirectEntry" in
+      Alcotest.(check int) "one QL010 row on the entry" 1
+        (List.length entry_rows);
+      Alcotest.(check bool) "the entry's row is the not-evaluated note" true
+        ((List.hd entry_rows).Finding.severity = Finding.Warn);
+      Alcotest.(check bool) "the entry never evaluates cap" false
+        (has_substring (List.hd entry_rows).Finding.message "invariant `cap`"))
+
+(* The qualified import stays outside the unit: the only module that declares
+   `shared` is drivable, but the
+   entry reaches it through a qualified import, so it stays outside the entry's
+   audited unit. The entry no longer refuses: the library's own unit drives the
+   name (a local pass - no row), and the entry reports that its unit hosts no
+   supplied name. *)
+let test_full_supplied_qualified_not_rescued () =
+  with_full ~invariants:[ "shared" ] "supplied_qualified_hostable"
+    (fun result ->
+      (* The exit is 1 on the entry's own QL004 witness gap (the entry has no
+         state-reading val to serve as a witness), never the old exit 2
+         refusal. *)
+      Alcotest.(check int) "the file exits 1, never the old exit 2" 1
+        result.Lint.report.Report.exit_code;
+      let rows module_name =
+        List.filter
+          (fun (f : Finding.finding) ->
+            f.Finding.check = Finding.QL010
+            && f.Finding.module_name = module_name)
+          result.Lint.report.Report.findings
+      in
+      Alcotest.(check int)
+        "the library's local pass reports no row (plain pass)" 0
+        (List.length (rows "SuppliedQualHostLib"));
+      let entry_rows = rows "SuppliedQualHost" in
+      Alcotest.(check int) "one QL010 row on the entry" 1
+        (List.length entry_rows);
+      Alcotest.(check bool) "the entry's row is the not-evaluated note" true
+        ((List.hd entry_rows).Finding.severity = Finding.Warn);
+      Alcotest.(check bool) "the entry never evaluates shared" false
+        (has_substring (List.hd entry_rows).Finding.message "shared"))
 
 let test_full_invariant_name_action () =
   let _stage, reason = invariant_usage_error "full_clean" [ "advance" ] in
@@ -3370,17 +5559,27 @@ let () =
         ] );
       ( "rundisc",
         [
-          Alcotest.test_case "rundisc i_total: 48-fact table" `Quick test_rundisc_table;
+          Alcotest.test_case "rundisc i_total: 288-fact table (the full domain)" `Quick test_rundisc_table;
           QCheck_alcotest.to_alcotest prop_rundisc;
           Alcotest.test_case "init evidence cases" `Quick test_init_verdict_cases;
           QCheck_alcotest.to_alcotest prop_init_evidence;
+          Alcotest.test_case
+            "rundisc i_observation_rc_keyed / i_observation_verdict_rc_keyed / i_warning_no_violation_passes / i_autoinv_never_init_false: the 0.34 observation and auto-check shapes"
+            `Quick test_observation_shapes;
         ] );
       ( "runner",
         [
           Alcotest.test_case "witness count parse" `Quick test_runner_witness_parse;
+          Alcotest.test_case "observation count and outcome parse" `Quick
+            test_runner_observation_parse;
+          Alcotest.test_case "auto-check invariant names" `Quick
+            test_runner_auto_invariant_names;
           Alcotest.test_case "state parse" `Quick test_runner_state_parse;
           Alcotest.test_case "Sys_error reason is path-independent" `Quick
             test_runner_sys_error_path_independent;
+          Alcotest.test_case
+            "rundisc i_drive_keyed_on_version: the at-least version keying" `Quick
+            test_drive_keyed_on_version;
         ] );
       ( "checks",
         [
@@ -3411,6 +5610,9 @@ let () =
             test_qp001_parameterised_subjects;
           Alcotest.test_case "QL006 pure parameter bound" `Quick
             test_ql006_pure_parameter_bound;
+          Alcotest.test_case
+            "QL006 fires on parameterised invariant/observation" `Quick
+            test_ql006_parameterised_invariant_subjects;
           Alcotest.test_case "QP001 pure parameter bound" `Quick
             test_qp001_pure_parameter_bound;
           Alcotest.test_case "pure state-reading single report" `Quick
@@ -3456,10 +5658,79 @@ let () =
             test_qp002_param_renamed;
           Alcotest.test_case "QP002 genuine state read" `Quick
             test_qp002_genuine_read;
-          Alcotest.test_case "QP002 let binder shadow" `Quick
-            test_qp002_let_shadow;
-          Alcotest.test_case "clean fixture has no findings" `Quick test_clean_spec;
-        ] );
+            Alcotest.test_case "QP002 let binder shadow" `Quick
+              test_qp002_let_shadow;
+            Alcotest.test_case "clean fixture has no findings" `Quick test_clean_spec;
+          ] );
+        ( "coverage",
+          [
+            Alcotest.test_case
+              "irdecode i_gated_parameterised_requires_coverage: the gated rows"
+              `Quick test_coverage_rows_gated_parameterised;
+            Alcotest.test_case
+              "irdecode i_unowned_qualifier_requires_coverage: run, plain def, action"
+              `Quick test_coverage_rows_unowned_qualifiers;
+            Alcotest.test_case
+              "irdecode i_property_qualifier_is_checked: the exemption is the admission"
+              `Quick test_coverage_rows_exempt_subjects;
+            Alcotest.test_case
+              "qcalc i_new_kinds_are_subjects: nullary invariant and observation"
+              `Quick test_qp001_new_kinds_are_subjects;
+            Alcotest.test_case
+              "irdecode i_census_is_subject / i_new_qualifiers_are_property_subjects / i_admission_requires_nullary / i_no_non_property_subject: the census"
+              `Quick test_ql006_new_kinds_census;
+            Alcotest.test_case
+              "qcalc i_plain_val_forms_admitted / i_coverage_exemption_is_admission: the val forms at any arity"
+              `Quick test_plain_val_forms_admitted;
+            Alcotest.test_case
+              "irdecode i_unchecked_qualifier_requires_coverage: an unknown qualifier is a row"
+              `Quick test_coverage_rows_unknown_qualifier;
+            Alcotest.test_case
+              "irdecode i_every_uncheckable_decl_requires_coverage / i_coverage_only_for_unknown: the implemented rows and the owed set"
+              `Quick test_coverage_rows_owed_set;
+            Alcotest.test_case
+              "qcalc i_void_is_a_fail: a constant body is a fail that exits 1"
+              `Quick test_qp001_void_is_a_fail;
+          ] );
+        ( "horizons",
+          [
+            Alcotest.test_case "the live registry: the three debt rows" `Quick
+              test_horizons_live_registry;
+            Alcotest.test_case "a row removed while its class is unowned fails"
+              `Quick test_horizons_missing_row_fails;
+            Alcotest.test_case "the debt clock" `Quick
+              test_horizons_debt_clock;
+            Alcotest.test_case "a discharge claim without an owner" `Quick
+              test_horizons_discharge_without_owner;
+            Alcotest.test_case "two rows claiming one class" `Quick
+              test_horizons_duplicate_class;
+            Alcotest.test_case "an invented owner code" `Quick
+              test_horizons_invented_owner;
+            Alcotest.test_case
+              "a real-but-wrong check does not own the class" `Quick
+              test_horizons_wrong_owner;
+            Alcotest.test_case "an evidence-free discharge" `Quick
+              test_horizons_unevidenced_discharge;
+            Alcotest.test_case "the evidenced retired row passes" `Quick
+              test_horizons_evidenced_row_passes;
+            Alcotest.test_case "A2-7: the parser rejects trailing junk and two per line"
+              `Quick test_horizons_parser_rejects;
+            Alcotest.test_case "RA-3: the discharger owns the class" `Quick
+              test_horizons_wrong_discharger;
+            Alcotest.test_case "RA-4: the discharge date is a calendar date" `Quick
+              test_horizons_calendar_date;
+           Alcotest.test_case
+              ":discharged is an exact token over unquoted text" `Quick
+              test_horizons_discharged_field_is_a_token;
+           Alcotest.test_case
+              "the row grammar: fields are recognised at row-item positions" `Quick
+              test_horizons_row_grammar;
+           Alcotest.test_case
+              "a field-shaped value is value text, exactly" `Quick
+              test_horizons_field_shaped_value_is_text;
+           QCheck_alcotest.to_alcotest prop_horizon_roundtrip;
+           QCheck_alcotest.to_alcotest prop_horizon_corruption_rejected;
+          ] );
       ( "report",
         [
           Alcotest.test_case "human table" `Quick test_report_human;
@@ -3497,6 +5768,156 @@ let () =
           Alcotest.test_case "full false init fails QL007" `Quick test_full_init_false;
           Alcotest.test_case "full witness/invariant roles" `Quick
             test_full_witness_invariant_roles;
+          Alcotest.test_case
+            "the 0.34 auto-check attribution is unconditional" `Quick
+            test_full_auto_inv_no_witness;
+          Alcotest.test_case "one declaration, one QL010 row" `Quick
+            test_full_auto_inv_single_row;
+          Alcotest.test_case
+            "an imported invariant failure names its declaring module"
+            `Quick test_full_auto_inv_imported_fail;
+          Alcotest.test_case
+            "an imported-only passing invariant is a named pass" `Quick
+            test_full_auto_inv_imported_only_pass;
+          Alcotest.test_case
+            "the note survives a unit with no invariant at all" `Quick
+            test_full_no_invariant_note;
+          Alcotest.test_case
+            "a supplied --invariant resolves over the audited unit"
+            `Quick test_full_supplied_inv_imported;
+          Alcotest.test_case
+            "an unresolvable supplied name names the audited unit"
+            `Quick test_full_supplied_inv_unresolved;
+          Alcotest.test_case
+            "a supplied name on an imported-only pass names what was \
+             evaluated"
+            `Quick test_full_supplied_inv_imported_pass;
+          Alcotest.test_case
+            "a supplied name is the only evaluator and is named"
+            `Quick test_full_supplied_inv_val_pass;
+          Alcotest.test_case
+            "a qualified-import declaration is not of the audited unit"
+            `Quick test_full_supplied_inv_qualified_refused;
+          Alcotest.test_case
+            "a library without init is skipped in supplied resolution"
+            `Quick test_full_supplied_lib_without_init;
+          Alcotest.test_case
+            "a val library without init runs under both pins" `Quick
+            test_full_supplied_lib_without_init_val;
+          Alcotest.test_case
+            "a drivable sibling lacking the name does not veto" `Quick
+            test_full_supplied_drivable_sibling_lacks;
+          Alcotest.test_case
+            "two declaring units drive and report per-unit" `Quick
+            test_full_supplied_two_declaring;
+          Alcotest.test_case
+            "two units sharing an imported failure both report it" `Quick
+            test_full_shared_import_both_fail;
+          Alcotest.test_case
+            "the 0.34 auto-check reports both units' failure" `Quick
+            test_full_shared_import_auto_both_fail;
+          Alcotest.test_case
+            "a single failing unit is not a duplicate" `Quick
+            test_full_shared_import_one_fail;
+          Alcotest.test_case
+            "a val init does not make a library hostable" `Quick
+            test_full_supplied_lib_val_init;
+          Alcotest.test_case
+            "a val init in the entry refuses the supplied name" `Quick
+            test_full_supplied_entry_val_init;
+          Alcotest.test_case
+            "a unit-imported init hosts a supplied name" `Quick
+            test_full_supplied_unit_imported_init;
+          Alcotest.test_case
+            "a two-hop init is not drivable (one-hop rule)" `Quick
+            test_full_supplied_two_hop_init_not_hostable;
+          Alcotest.test_case
+            "a qualified-import init confers no hostability" `Quick
+            test_full_supplied_qualified_init_not_hostable;
+          Alcotest.test_case
+            "a local init keeps the shadowed name local" `Quick
+            test_full_supplied_shadow_local_init;
+          Alcotest.test_case
+            "a drivable sibling's same name never answers for the entry"
+            `Quick test_full_supplied_shadow_hostability;
+          Alcotest.test_case
+            "a wildcard instance import joins the audited unit" `Quick
+            test_full_instance_wild_supplied;
+          Alcotest.test_case
+            "an instance-imported init hosts a supplied name" `Quick
+            test_full_instance_wild_init;
+          Alcotest.test_case
+            "the auto-check pass names the instance-imported module"
+            `Quick test_full_instance_wild_auto_attribution;
+          Alcotest.test_case
+            "aliased imports stay outside the audited unit" `Quick
+            test_full_import_alias_excluded;
+          Alcotest.test_case
+            "a re-export joins the audited unit" `Quick
+            test_full_export_reexport_supplied;
+          Alcotest.test_case
+            "a re-exported init hosts a supplied name" `Quick
+            test_full_export_reexport_init;
+          Alcotest.test_case
+            "the auto-check pass names the re-exported module" `Quick
+            test_full_export_auto_attribution;
+          Alcotest.test_case
+            "a re-export chain reaches the leaf" `Quick
+            test_full_export_chain_supplied;
+          Alcotest.test_case
+            "a re-export against an alias joins the unit" `Quick
+            test_full_export_alias_supplied;
+          Alcotest.test_case
+            "the alias wins the collision quint resolves" `Quick
+            test_full_export_alias_shadow_supplied;
+          Alcotest.test_case
+            "the collision without a re-export stays out of the unit"
+            `Quick test_full_export_alias_shadow_nonexport;
+          Alcotest.test_case
+            "a named re-export admits only the names quint resolves"
+            `Quick test_full_export_named_supplied;
+          Alcotest.test_case "the named export of the only val joins"
+            `Quick test_full_export_named_only;
+          Alcotest.test_case "a wildcard hop keeps the chain's names"
+            `Quick test_full_export_wild_indirect_supplied;
+          Alcotest.test_case "an unre-exported sibling stays outside"
+            `Quick test_full_export_named_sibling_outside;
+          Alcotest.test_case
+            "an unre-exported sibling stays outside a wildcard hop"
+            `Quick test_full_export_wild_indirect_sibling;
+          Alcotest.test_case
+            "a val-only unit takes the census not-evaluated row"
+            `Quick test_full_note_val_only_unit;
+          Alcotest.test_case
+            "a supplied val is the separate reading" `Quick
+            test_full_val_only_unit_supplied;
+          Alcotest.test_case
+            "an out-of-unit parse-only declaration takes the run row"
+            `Quick test_full_note_out_of_unit_parseonly;
+          Alcotest.test_case
+            "no init anywhere refuses the supplied name" `Quick
+            test_full_supplied_no_init_anywhere;
+          Alcotest.test_case
+            "a qualified declaration stays non-eligible" `Quick
+            test_full_supplied_qualified_not_rescued;
+          Alcotest.test_case "the pass row names an imported module"
+            `Quick test_full_shadow_attrib_pass;
+          Alcotest.test_case "a local-only pass names nothing" `Quick
+            test_full_local_only_pass_is_plain;
+          Alcotest.test_case "a mixed pass names nothing" `Quick
+            test_full_mixed_pass_is_plain;
+          Alcotest.test_case
+            "a qualified-import-only unit takes the not-evaluated note"
+            `Quick test_full_qualified_import_note;
+          Alcotest.test_case
+            "QL010 wording names the drive the run took" `Quick
+            test_ql010_wording_keyed_on_drive;
+          Alcotest.test_case
+            "an unresolved pass states the missing attribution"
+            `Quick test_pass_wording_unresolved;
+          Alcotest.test_case
+            "rundisc i_ql004_red_is_a_finding: a zero witness count exits 1"
+            `Quick test_full_witness_dead_red;
           Alcotest.test_case "full no init is a run error" `Quick
             test_full_no_init_init_error;
           Alcotest.test_case "full missing ITF evidence is exit 2" `Quick
@@ -3518,6 +5939,9 @@ let () =
             `Quick test_full_partial_itf_human_count;
           Alcotest.test_case "full invariant name missing is exit 2" `Quick
             test_full_invariant_name_missing;
+          Alcotest.test_case
+            "a name no unit hosts is still the usage error" `Quick
+            test_full_supplied_nowhere_still_usage_error;
           Alcotest.test_case "full invariant name action is exit 2" `Quick
             test_full_invariant_name_action;
           Alcotest.test_case "full invariant name pure def is exit 2" `Quick

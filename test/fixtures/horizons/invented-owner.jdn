@@ -1,0 +1,2 @@
+# An invented owner code fails - no registered check carries it.
+{:class "property" :owner "QL012" :horizon "an owning check asks the class the property question" :discharged true :discharge-check "QP001" :discharge-date "2026-11-25"}

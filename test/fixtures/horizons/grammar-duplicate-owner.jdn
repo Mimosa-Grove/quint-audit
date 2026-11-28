@@ -1,0 +1,3 @@
+# A row carrying :owner twice is malformed - the second value is
+# never a "later field", it is a second claim.
+{:class "property" :owner "QP001" :owner nil :horizon "a duplicate-owner row" :discharged true :discharge-check "QP001" :discharge-date "2026-01-01"}

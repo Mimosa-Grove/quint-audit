@@ -17,6 +17,42 @@ let ( let* ) result f =
 let spec_path ctx = ctx.Checks.program.Ir.source_path
 let module_name ctx = ctx.Checks.module_.Ir.module_name
 
+(* The observed quint version, parsed as a (major, minor) pair - the only
+   comparison the tool makes (spec/README.md, the 0.34 support window). An
+   absent or unparseable string is never at least anything: it takes the
+   0.33 witness drive and by itself never sends the audit to exit 2. *)
+let parse_version_pair text =
+  match String.split_on_char '.' text with
+  | major :: minor :: _ -> (
+      match (int_of_string_opt major, int_of_string_opt minor) with
+      | Some major, Some minor -> Some (major, minor)
+      | _ -> None)
+  | _ -> None
+
+let version_at_least ~major ~minor text =
+  match parse_version_pair text with
+  | Some (found_major, found_minor) ->
+      found_major > major
+      || (found_major = major && found_minor >= minor)
+  | None -> false
+
+(* The QL004 drive is keyed on the observed version under the at-least
+   reading: 0.34.0 and every later release take the observation drive, judged
+   on the parsed (major, minor) pair; 0.33.1 and an unparseable string take
+   the 0.33 witness drive. The result carries the drive's own label (the
+   observed major.minor pair), so a message about a driven run names the
+   release that drove it rather than a hardcoded one. *)
+let version_label text =
+  match parse_version_pair text with
+  | Some (major, minor) -> Printf.sprintf "%d.%d" major minor
+  | None -> "the observed release"
+
+let observed_drive ~quint ~pins =
+  match Quint_parse.version ~quint ~timeout_s:pins.Runner.timeout_s with
+  | Some version when version_at_least ~major:0 ~minor:34 version ->
+      Some (version_label version)
+  | _ -> None
+
 let decl_of ctx name =
   List.find_opt
     (fun (d : Ir.declaration) -> d.Ir.name = name)
@@ -25,12 +61,13 @@ let decl_of ctx name =
 let witness_candidates ctx =
   Checks.vals ctx
   (* QL004's census is state-reading plain vals; pure declarations are
-     reporting subjects for QL006/QP001 but not witnesses.
-     A witness is a nullary value quint can evaluate by name, so a
-     parameterised val is not a
-     candidate. *)
+     reporting subjects for QL006/QP001 but not witnesses. Under 0.34 a
+     nullary `observation` carries the same witness role (the disposition
+     map's observation row). A witness is a nullary value quint can evaluate
+     by name, so a parameterised val is not a candidate. *)
   |> List.filter (fun (d : Ir.declaration) ->
-      d.Ir.qualifier = Some Ir.Val && d.Ir.params = [])
+     d.Ir.qualifier = Some Ir.Val || d.Ir.qualifier = Some Ir.Observation)
+  |> List.filter (fun (d : Ir.declaration) -> d.Ir.params = [])
   |> List.filter (fun (d : Ir.declaration) ->
       match d.Ir.body with
       | None -> false
@@ -46,12 +83,206 @@ let witness_candidates ctx =
           &&
           match Qcalc.classify body with Qcalc.Refused _ -> false | _ -> true)
 
+(* The audited unit's name scope: the names a quint drive for the entry module
+   resolves without a prefix, each with the declaration that provides it and
+   the module that declares it. The scope is the unit, and it is name-granular:
+   a name joins the unit only when quint resolves that name at the entry.
+   Two routes reach a name unqualified: an unqualified import of the entry
+   (`import M.*`, and `import M(args).*`, whose instance record has no
+   qualifiedName), and a re-export (`export M.*` or `export M.name`) declared
+   by a module whose namespace the drive can reach. A re-export is a
+   name-provider for the importing module: `export M.*` provides every name
+   quint resolves in M's namespace, and `export M.name` provides that one name
+   and nothing else. A module is never admitted whole for a named export, so an
+   evaluable sibling the export does not name stays outside the unit, and a
+   supplied name over it is the usage error rather than a drive quint refuses.
+   quint resolves re-export chains, measured to three export hops, so the walk
+   follows every re-export it can reach. A plain or instance import of a
+   NON-entry module is not followed, because quint does not re-export it (the
+   one-hop rule). A qualified import (`import M`) and an aliased instance
+   (`import M(args) as N`) reach their declarations only through the `M::` or
+   `N::` prefix, so those declarations stay outside the unit; when a later
+   `export` re-exports them, the declaration is reachable unqualified, and an
+   export may name the alias (`export N.*`), which quint resolves to the
+   aliased module, so the alias is mapped through the same module's import
+   record. Where an export's name is both a module-local alias and a top-level
+   module, quint resolves the alias, so the audit follows the alias and never
+   re-decides the collision; a name that resolves to neither is refused, never
+   dropped. The auto census, the supplied-name resolution, the hostability
+   rule and the drive all read this one scope (README, the `--invariant`
+   bullets). *)
+
+let unqualified_import_name (d : Ir.declaration) =
+  match d.Ir.kind with
+  | Ir.NonSubject (Ir.Import { proto_name; def_name = Some "*"; _ }) ->
+      proto_name
+  | Ir.NonSubject (Ir.Instance { proto_name; qualified_name = None }) ->
+      proto_name
+  | _ -> None
+
+(* A declaration the audited unit's name scope provides, with the module that
+   declares it. *)
+type unit_decl = {
+  unit_module : Ir.module_;
+  unit_declaration : Ir.declaration;
+}
+
+(* A re-export written against an alias (`export N.*`, where the same module
+   declared `import M(...) as N`) names the alias; quint resolves it to the
+   imported module, so the alias is mapped through that import record. *)
+let aliased_module_name (m : Ir.module_) name =
+  List.find_map
+    (fun (d : Ir.declaration) ->
+      match d.Ir.kind with
+      | Ir.NonSubject (Ir.Import { proto_name; qualified_name = Some alias; _ })
+      | Ir.NonSubject (Ir.Instance { proto_name; qualified_name = Some alias })
+        ->
+          if String.equal alias name then proto_name else None
+      | _ -> None)
+    m.Ir.declarations
+
+(* The export target as quint resolves it: a module-local import binding of
+   that name takes precedence over a program-level module of the same name.
+   That precedence is quint's own resolution, not an audit choice - measured on
+   both pins, quint evaluates the aliased module's declaration and never a
+   same-named top-level module - so the audit uses it and never picks between
+   the two bindings. A target that names neither is unresolvable. *)
+let resolved_export_target ~declared (m : Ir.module_) target =
+  match aliased_module_name m target with
+  | Some name -> Some name
+  | None -> if declared target then Some target else None
+
+let module_named ctx name =
+  List.find_opt
+    (fun (m : Ir.module_) -> String.equal m.Ir.module_name name)
+    ctx.Checks.program.Ir.modules
+
+(* The scope, plus the first export edge that names no module the audit can
+   resolve. The caller refuses on that edge: dropping it loses every name the
+   export reaches, and a supplied name then looks as if nothing was supplied. *)
+let unit_closure ctx =
+  let unresolved = ref None in
+  let declared name = Option.is_some (module_named ctx name) in
+  let target_module (m : Ir.module_) target =
+    match resolved_export_target ~declared m target with
+    | None ->
+        if Option.is_none !unresolved then
+          unresolved := Some (m.Ir.module_name, target);
+        None
+    | Some name -> module_named ctx name
+  in
+  (* The module's own declarations, in declaration order. A nameless
+     declaration (an import, an export) provides no name. *)
+  let own_decls (m : Ir.module_) =
+    List.filter_map
+      (fun (d : Ir.declaration) ->
+        if String.equal d.Ir.name "" then None
+        else Some { unit_module = m; unit_declaration = d })
+      m.Ir.declarations
+  in
+  (* The names a module's namespace provides: its own declarations, then what
+     its re-exports contribute, in declaration order. A module is walked at
+     most once per chain, so a cyclic re-export chain terminates. *)
+  let rec reexports ~visited (m : Ir.module_) =
+    List.concat_map
+      (fun (d : Ir.declaration) ->
+        match d.Ir.kind with
+        | Ir.NonSubject (Ir.Export { proto_name; def_name }) -> (
+            match proto_name with
+            | None -> []
+            | Some target -> (
+                match target_module m target with
+                | None -> []
+                | Some target_module ->
+                    let name = target_module.Ir.module_name in
+                    if List.mem name visited then []
+                    else
+                      let inner =
+                        namespace_of ~visited:(name :: visited) target_module
+                      in
+                      match def_name with
+                      | Some "*" -> inner
+                      | Some exported ->
+                          List.filter
+                            (fun (e : unit_decl) ->
+                              String.equal e.unit_declaration.Ir.name exported)
+                            inner
+                      | None -> []))
+        | _ -> [])
+      m.Ir.declarations
+  and namespace_of ~visited (m : Ir.module_) =
+    own_decls m @ reexports ~visited m
+  in
+  let entry = ctx.Checks.module_ in
+  let imported =
+    List.concat_map
+      (fun (d : Ir.declaration) ->
+        match unqualified_import_name d with
+        | None -> []
+        | Some name -> (
+            match module_named ctx name with
+            | Some m when not (String.equal name entry.Ir.module_name) ->
+                namespace_of ~visited:[ entry.Ir.module_name; name ] m
+            | _ -> []))
+      entry.Ir.declarations
+  in
+  let scope =
+    own_decls entry @ imported
+    @ reexports ~visited:[ entry.Ir.module_name ] entry
+  in
+  let seen = Hashtbl.create 16 in
+  let deduped =
+    List.filter
+      (fun (e : unit_decl) ->
+        let name = e.unit_declaration.Ir.name in
+        if Hashtbl.mem seen name then false
+        else begin
+          Hashtbl.add seen name ();
+          true
+        end)
+      scope
+  in
+  (deduped, !unresolved)
+
+let unit_scope ctx = fst (unit_closure ctx)
+
+(* A module can host a supplied --invariant name only when its audited unit can
+   drive an init run: an `init` ACTION - the module's own, or one an
+   unqualified import or re-export provides. Hostability is the unit's
+   property, because the drive executes whichever file declares the init; a
+   plain import two hops away is not re-exported, so the search never follows
+   it - the same scope the drive, the census and name resolution read.
+   Without an init action in that scope no invariant run for the module can
+   start, so supplied-name resolution skips the module rather than failing
+   the whole audit (README, the `--invariant` bullets). A declaration named
+   `init` that is not an action - a nullary `val init`, say - does not make
+   the module hostable: quint refuses to drive the name (QNT501), so no run
+   could start. *)
+let is_init_action (d : Ir.declaration) =
+  String.equal d.Ir.name "init"
+  && d.Ir.kind = Ir.Def
+  && d.Ir.qualifier = Some Ir.Action
+
+let module_can_drive ctx =
+  List.exists
+    (fun (e : unit_decl) -> is_init_action e.unit_declaration)
+    (unit_scope ctx)
+
+(* Whether any module of the file has an `init` action to drive. No such
+   module means no supplied name can be evaluated at all, which is the
+   contracted usage error rather than a silent skip. *)
+let program_can_drive ctx =
+  List.exists
+    (fun (m : Ir.module_) -> List.exists is_init_action m.Ir.declarations)
+    ctx.Checks.program.Ir.modules
+
 (* The declaration shape, for a usage diagnostic. *)
 let declaration_shape (d : Ir.declaration) =
   let shape =
     match (d.Ir.kind, d.Ir.qualifier) with
     | Ir.NonSubject (Ir.Import _), _ -> "import"
     | Ir.NonSubject (Ir.Instance _), _ -> "instance"
+    | Ir.NonSubject (Ir.Export _), _ -> "export"
     | Ir.NonSubject (Ir.Assume _), _ -> "assume"
     | Ir.NonSubject (Ir.Unmodelled { kind }), _ -> kind
     | Ir.Const, _ -> "const"
@@ -64,42 +295,71 @@ let declaration_shape (d : Ir.declaration) =
     | Ir.Def, Some Ir.Temporal -> "temporal"
     | Ir.Def, Some Ir.Run -> "run"
     | Ir.Def, Some Ir.PlainDef -> "def"
+    | Ir.Def, Some Ir.Invariant -> "invariant"
+    | Ir.Def, Some Ir.Observation -> "observation"
     | Ir.Def, Some (Ir.OtherQualifier other) -> other
     | Ir.Def, None -> "declaration"
   in
   if d.Ir.params <> [] then shape ^ " with parameters" else shape
 
-(* The QL010/QL011 object: only the vals the caller declared with
-   --invariant. Quint 0.33.1 has no invariant keyword (quint#1772), so the
-   invocation is the declaration. Witness candidates are a different role
-   and never feed these checks.
+(* The QL010/QL011 object: the vals the caller declared with
+   --invariant, and under 0.34 the nullary `invariant` declarations the
+   census admits (spec/irdecode.qnt `censusCandidate`: kind Def, a `val`
+   or `invariant` qualifier, nullary, with a body). Witness candidates are a
+   different role and never feed these checks.
 
-   A supplied name is never dropped: a name that resolves to
-   no declaration, or to a declaration whose shape is not evaluable as an
-   invariant, is a usage error naming what was found. *)
+   A supplied name resolves over the audited unit's name scope - the entry
+   module's own names plus the names its unqualified imports and their
+   re-exports provide - the same scope the 0.34 auto-check census and the drive
+   read: the entry module's own declarations resolve first, then the imported
+   names. A declaration reached only through a qualified import, or one the
+   unit's re-exports do not name, is outside that scope, because the drive for
+   the entry module cannot execute it; a name that resolves to no declaration
+   of the scope, or to a declaration whose shape is not evaluable as an
+   invariant, is a usage error naming what was searched. The audit drives
+   the modules whose unit provides the supplied
+   name - per-unit drive, per-unit report. A module whose unit does not host
+   the name, drivable or not, skips the name instead of vetoing the run
+   whenever a drivable unit of the file hosts it; when no drivable unit of
+   the file hosts it, nothing can evaluate the name and it is the contracted
+   usage error, and when no module in the file has an `init` action, the
+   usage error names the module that cannot host the run rather than a
+   silent skip. *)
 let invariant_decl ctx name =
+  let qualifies (d : Ir.declaration) =
+    d.Ir.kind = Ir.Def
+    && (d.Ir.qualifier = Some Ir.Val || d.Ir.qualifier = Some Ir.Invariant)
+    && d.Ir.params = [] && Option.is_some d.Ir.body
+  in
+  let rec unit_search = function
+    | [] -> None
+    | (e : unit_decl) :: rest -> (
+        if qualifies e.unit_declaration
+           && String.equal e.unit_declaration.Ir.name name
+        then Some (e.unit_module, e.unit_declaration)
+        else unit_search rest)
+  in
   match decl_of ctx name with
-  | None ->
-      Error
-        (Printf.sprintf "`--invariant=%s` names no declaration in module `%s`"
-           name (module_name ctx))
+  | Some d when qualifies d -> Ok (module_name ctx, d)
   | Some d ->
-      if
-        d.Ir.kind = Ir.Def && d.Ir.qualifier = Some Ir.Val
-        && d.Ir.params = [] && Option.is_some d.Ir.body
-      then Ok d
-      else
-        Error
-          (Printf.sprintf
-             "`--invariant=%s` names declaration `%s` (%s); only a nullary `val` with a body can be evaluated as an invariant"
+      Error
+        (Printf.sprintf
+             "`--invariant=%s` names declaration `%s` (%s); only a nullary `val` or `invariant` with a body can be evaluated as an invariant"
              name d.Ir.name (declaration_shape d))
+  | None -> (
+      match unit_search (unit_scope ctx) with
+      | Some (m, d) -> Ok (m.Ir.module_name, d)
+      | None ->
+          Error
+            (Printf.sprintf
+               "`--invariant=%s` names no invariant of the audited unit" name))
 
 let invariant_decls ctx names =
   let rec go acc = function
     | [] -> Ok (List.rev acc)
     | name :: rest -> (
         match invariant_decl ctx name with
-        | Ok d -> go (d :: acc) rest
+        | Ok (declaring, d) -> go ((declaring, d) :: acc) rest
         | Error reason ->
             Error
               (Analysis.Run_failed { stage = "invariant declaration"; reason }))
@@ -107,6 +367,60 @@ let invariant_decls ctx names =
   go [] names
 
 let run_failed stage reason = Error (Analysis.Run_failed { stage; reason })
+
+(* The reason a module's unit cannot host an invariant run - per-module truth,
+   never a wording that is false for the module it describes. *)
+let hostability_reason ctx =
+  let inits =
+    List.filter
+      (fun (e : unit_decl) -> String.equal e.unit_declaration.Ir.name "init")
+      (unit_scope ctx)
+  in
+  match inits with
+  | e :: _ ->
+      Printf.sprintf "its `init` is a %s declaration, not an action"
+        (declaration_shape e.unit_declaration)
+  | [] -> "its audited unit has no `init` action"
+
+(* The usage diagnostic for a supplied name nothing in the file can drive: it
+   names the module being audited and the reason it fails hostability -
+   per-module truth, never a wording that is false for the module it
+   describes (a module that declares the name does not lack it; it lacks the
+   drive). *)
+let hostability_usage ctx name =
+  Printf.sprintf
+    "`--invariant=%s` cannot be evaluated: module `%s` cannot host an invariant \
+     run (%s)"
+    name (module_name ctx) (hostability_reason ctx)
+
+(* Whether this module's audited unit hosts the name as an evaluable
+   invariant - the same resolution the drive executes (module-local names
+   first, then the unit scope). *)
+let unit_provides ctx name =
+  match invariant_decl ctx name with Ok _ -> true | Error _ -> false
+
+(* Whether ANY module of the file hosts the name in its own audited unit's
+   scope AND can drive it - the per-unit drive reads it:
+   a module whose only relationship to a supplied name is not hosting it skips
+   the name instead of vetoing the run whenever a drivable unit of the file
+   hosts it. When no drivable unit hosts the name, nothing in the file can
+   evaluate it and the contracted usage error stays reachable, exactly where
+   it always was (a supplied name is never silently dropped). *)
+let program_provides ctx name =
+  List.exists
+    (fun (m : Ir.module_) ->
+      let sctx =
+        Checks.
+          {
+            program = ctx.Checks.program;
+            module_ = m;
+            symbols =
+              Symbols.build
+                ~resolution:ctx.Checks.program.Ir.resolution m;
+          }
+      in
+      unit_provides sctx name && module_can_drive sctx)
+    ctx.Checks.program.Ir.modules
 
 (* ---- QL007 RUN half ------------------------------------------------------ *)
 
@@ -140,11 +454,14 @@ let classify_init_text text =
     Init_false "init returns false"
   else Init_false "init returns false (counterexample print crashed)"
 
-let init_evidence options ctx =
+(* Under 0.34 the init run drives `--no-invariant`: an invariant of the
+   audited unit auto-checked at init is the driven checks' fact (QL010), never
+   a false QL007, and QL007 can only fire on a genuine init failure. *)
+let init_evidence options ctx ~no_invariant =
   let spec = spec_path ctx and main = module_name ctx in
   let run verbosity =
     Runner.run_init ~quint:options.quint ~spec_path:spec ~module_name:main
-      ~pins:options.pins ~verbosity
+      ~pins:options.pins ~verbosity ~no_invariant
   in
   let probe_zero () =
     let v0 = run 0 in
@@ -188,13 +505,425 @@ let itf_paths prefix n =
 
 let cleanup paths = List.iter (fun p -> try Sys.remove p with Sys_error _ -> ()) paths
 
-let check_witnesses options ctx ~init_ok candidates =
+(* The audited unit is the entry module plus its imports (README, Reading the
+   report), so quint's auto-check can name an invariant the module under audit
+   does not declare. The attribution says where the declaration lives: the
+   module under audit, a module of the audited unit, or a name the unit's own
+   IR cannot resolve. *)
+type attribution_scope = Local | Imported of string | Unresolved
+
+let auto_check_wording ~drive_label scope name =
+  match scope with
+  | Local ->
+      Printf.sprintf
+        "declared invariant `%s` is violated at the initial state (auto-checked by quint %s)"
+        name drive_label
+  | Imported declaring_module ->
+      Printf.sprintf
+        "invariant `%s` (imported from %s) is violated at the initial state (auto-checked by quint %s)"
+        name declaring_module drive_label
+  | Unresolved ->
+      Printf.sprintf
+        "an invariant of the audited unit is violated at the initial state (auto-checked by quint %s): %s"
+        drive_label name
+
+(* The declaration a name resolves to in the audited unit's IR - the module
+   under audit plus its unqualified imports - with the module that declares
+   it. A same-named declaration of any other program module is never the
+   attribution: the drive for the module under audit cannot execute it, so it
+   is not a declaration that was checked. The module-local lookup is tried
+   first so a local declaration keeps its local attribution. *)
+let invariant_declaration_in_unit ctx name =
+  let qualifies (d : Ir.declaration) =
+    d.Ir.kind = Ir.Def && d.Ir.qualifier = Some Ir.Invariant && d.Ir.name = name
+  in
+  let rec go = function
+    | [] -> None
+    | (e : unit_decl) :: rest -> (
+        if qualifies e.unit_declaration then
+          Some (e.unit_module, e.unit_declaration)
+        else go rest)
+  in
+  go (unit_scope ctx)
+
+let attribution_scope ctx name =
+  match decl_of ctx name with
+  | Some (d : Ir.declaration)
+    when d.Ir.kind = Ir.Def && d.Ir.qualifier = Some Ir.Invariant ->
+      `Local d
+  | _ -> (
+      match invariant_declaration_in_unit ctx name with
+      | Some ((m : Ir.module_), d) -> `Imported (m.Ir.module_name, d)
+      | None -> `Unresolved)
+
+(* The auto-check failure attribution: a completed driven run whose output
+   carries the `[violation] ... Invariant violated` shape names the violated
+   DECLARED invariants - never a witness failure and never a false init
+   failure. The message names the drive label the run took and, for
+   an imported declaration, the module it came from. Each entry carries the
+   invariant name so [run] can keep one verdict row per declaration across the
+   drives. *)
+let auto_invariant_attributions ctx ~drive_label text =
+  List.map
+    (fun name ->
+      let message, declaration =
+        match attribution_scope ctx name with
+        | `Local d -> (auto_check_wording ~drive_label Local name, Some d)
+        | `Imported (declaring_module, d) ->
+            ( auto_check_wording ~drive_label (Imported declaring_module) name,
+              Some d )
+        | `Unresolved -> (auto_check_wording ~drive_label Unresolved name, None)
+      in
+      let finding =
+        match declaration with
+        | Some (d : Ir.declaration) ->
+            Checks.decl_finding ctx Finding.QL010 Finding.Fail d message
+              (Some "fix the init action or the invariant")
+        | None ->
+            Checks.module_finding ctx Finding.QL010 Finding.Fail message
+              (Some "fix the init action or the invariant")
+      in
+      (name, finding))
+    (Runner.violated_invariant_names text)
+
+(* The declarations a drive can evaluate at init: a nullary `invariant` with a
+   body. *)
+let evaluable_invariant (d : Ir.declaration) =
+  d.Ir.kind = Ir.Def
+  && d.Ir.qualifier = Some Ir.Invariant
+  && d.Ir.params = []
+  && Option.is_some d.Ir.body
+
+(* The audited unit's invariant census: every evaluable declaration the unit's
+   name scope provides - the entry module's own names and the names its
+   unqualified imports and their re-exports provide, the same scope the
+   supplied `--invariant` resolution searches and the drive executes. The
+   not-evaluated note is exact only against this scope (README, the QL010
+   wording). *)
+let unit_invariant_decls ctx =
+  List.filter_map
+    (fun (e : unit_decl) ->
+      if evaluable_invariant e.unit_declaration then Some e.unit_declaration
+      else None)
+    (unit_scope ctx)
+
+(* Where a QL010 pass row's declaration lives: the module under audit, an
+   unqualified import of the audited unit, or a name the unit's own IR cannot
+   resolve. The drive can only execute the first two, so a same-named
+   declaration of any other program module is never the attribution; when the
+   unit cannot resolve the name the row says so explicitly (README, the pass
+   sentence). *)
+type evaluation_origin = Entry | Unit_import of string | Unresolved
+
+(* A declaration the QL010 pass row names: its name and the module it came
+   from. *)
+type evaluated = { evaluated_name : string; origin : evaluation_origin }
+
+let origin_of_checked ctx name =
+  match decl_of ctx name with
+  | Some (d : Ir.declaration)
+    when d.Ir.kind = Ir.Def && d.Ir.qualifier = Some Ir.Invariant ->
+      Entry
+  | _ -> (
+      match invariant_declaration_in_unit ctx name with
+      | Some ((m : Ir.module_), _) -> Unit_import m.Ir.module_name
+      | None -> Unresolved)
+
+let evaluated_of_checked ctx names =
+  List.map
+    (fun name -> { evaluated_name = name; origin = origin_of_checked ctx name })
+    names
+
+let evaluated_of_supplied ctx passes =
+  List.map
+    (fun (declaring_module, (d : Ir.declaration)) ->
+      {
+        evaluated_name = d.Ir.name;
+        origin =
+          (if declaring_module = module_name ctx then Entry
+           else Unit_import declaring_module);
+      })
+    passes
+
+(* One entry per declaration, keeping the first reading. *)
+let merge_evaluated first second =
+  let seen = Hashtbl.create 8 in
+  List.filter
+    (fun e ->
+      if Hashtbl.mem seen e.evaluated_name then false
+      else begin
+        Hashtbl.add seen e.evaluated_name ();
+        true
+      end)
+    (first @ second)
+
+(* The pass reading for a set a drive evaluated and found holding at the
+   initial state: every declaration is named with its declaring module. The
+   auto-check attribution is appended only when the auto-check evaluated every
+   named declaration - a supplied `--invariant` pass is not the auto-check's
+   reading. *)
+let auto_check_pass_message ~drive_label ~auto_checked evaluated =
+  let rendered =
+    List.map
+      (fun e ->
+        match e.origin with
+        | Entry -> Printf.sprintf "`%s`" e.evaluated_name
+        | Unit_import m ->
+            Printf.sprintf "`%s` (imported from %s)" e.evaluated_name m
+        | Unresolved ->
+            Printf.sprintf "`%s` (declaring module not resolved)"
+              e.evaluated_name)
+      evaluated
+  in
+  let names =
+    match rendered with
+    | [ one ] -> Printf.sprintf "invariant %s holds" one
+    | _ -> Printf.sprintf "invariants %s hold" (String.concat ", " rendered)
+  in
+  let attribution =
+    if auto_checked then
+      Printf.sprintf " (auto-checked by quint %s)" drive_label
+    else ""
+  in
+  Printf.sprintf "%s at the initial state%s" names attribution
+
+(* The unconditional 0.34 attribution: quint auto-checks the declared
+   invariants on any driven run without `--no-invariant`. The init evidence
+   run itself carries that flag (QL007's separation), so QL010 asks its
+   question with its own init run - independent of the witness candidates and
+   of any `--invariant` the caller supplied. A run that fails without naming
+   a violated invariant is analysis-incomplete (exit 2), never a silent
+   absence. *)
+let auto_check_at_init options ctx ~drive_label =
+  let inv =
+    Runner.run_init ~quint:options.quint ~spec_path:(spec_path ctx)
+      ~module_name:(module_name ctx) ~pins:options.pins ~verbosity:2
+      ~no_invariant:false
+  in
+  match inv.Runner.verdict with
+  | Run_disc.Did_not_run ->
+      run_failed "QL010 auto-check"
+        "the declared-invariant auto-check run did not complete"
+  | Run_disc.Passed ->
+      Ok ([], Runner.checked_invariant_names (Runner.output_text inv))
+  | Run_disc.Failed -> (
+      let text = Runner.output_text inv in
+      match auto_invariant_attributions ctx ~drive_label text with
+      | _ :: _ as attributed -> Ok (attributed, [])
+      | [] ->
+          run_failed "QL010 auto-check"
+            (Printf.sprintf
+               "the declared-invariant auto-check run failed without naming a violated invariant: %s"
+               (Option.value ~default:"no error line" (run_error_line text))))
+
+(* The sampled action-coverage run, shared by both drives: the ITF traces
+   are decoded and every leaf action not observed in the sample is
+   disclosed. A coverage run that did not complete, or one whose evidence
+   cannot be decoded, is analysis-incomplete (exit 2), never zero
+   coverage. *)
+let action_coverage options ctx =
+  let prefix = tmp_prefix () in
+  let coverage =
+    Runner.run_coverage ~quint:options.quint ~spec_path:(spec_path ctx)
+      ~module_name:(module_name ctx) ~pins:options.pins ~out_prefix:prefix
+  in
+  match coverage.Runner.verdict with
+  | Run_disc.Did_not_run ->
+      run_failed "QL004 action coverage"
+        "the sampled coverage run did not complete"
+  | Run_disc.Failed ->
+      Ok
+        [
+          Checks.module_finding ctx Finding.QL004 Finding.Warn
+            "the sampled coverage run failed; action coverage is unknown"
+            None;
+        ]
+  | Run_disc.Passed ->
+      let paths = itf_paths prefix options.pins.Runner.max_samples in
+      if paths = [] then
+        (* Quint exited 0 but wrote no ITF files: the coverage
+           analysis has no evidence and did not complete:
+           exit 2, never a warn-only report. *)
+        run_failed "QL004 action coverage"
+          "the coverage run wrote no ITF evidence; action coverage was not analysed"
+      else
+      let decoded =
+        List.map (fun (index, path) -> (index, Runner.itf_trace path)) paths
+      in
+      cleanup (List.map snd paths);
+      (match List.find_opt (function _, Error _ -> true | _ -> false) decoded with
+       | Some (index, Error reason) ->
+           (* ITF files that exist but cannot be decoded are
+              incomplete evidence. Treating them as zero observed
+              actions would report every leaf action as unexercised
+              (analysis-incomplete, exit 2). Name the evidence by its
+              {seq} role, never by the absolute path - the path carries
+              the per-run random temp name, so two identical runs would
+              differ. *)
+           run_failed "QL004 action coverage"
+             (Printf.sprintf
+                "the coverage ITF evidence for trace %d could not be decoded (%s); action coverage was not analysed"
+                index reason)
+       | _ ->
+       let traces =
+         List.filter_map
+           (function _, Ok (trace : Runner.itf_trace) -> Some trace | _ -> None)
+           decoded
+       in
+       let observed =
+         List.sort_uniq String.compare
+           (List.concat_map
+              (fun (trace : Runner.itf_trace) -> trace.Runner.actions)
+              traces)
+       in
+       let analysed_files = List.length traces in
+       let analysed_states =
+         List.fold_left
+           (fun n (trace : Runner.itf_trace) -> n + trace.Runner.states)
+           0 traces
+       in
+       (* The coverage verdict is about OBSERVED
+          STATES. A decodable trace whose states carry no state object
+          is not evidence: five such files must never read as complete
+          coverage (analysis-incomplete, exit 2). *)
+       if analysed_states = 0 then
+         run_failed "QL004 action coverage"
+           (Printf.sprintf
+              "the coverage ITF evidence carried no observed states (read %d ITF trace files, 0 states); action coverage was not analysed"
+              analysed_files)
+       else
+       (* Only a trace that contributed states is analysed evidence; an
+          empty trace must not satisfy the partial-evidence gate. *)
+       let evidence_files =
+         List.length
+           (List.filter
+              (fun (trace : Runner.itf_trace) -> trace.Runner.states > 0)
+              traces)
+       in
+       let evidence_note =
+         (* A partial ITF set is analysed, and the report says how
+            much evidence was read. *)
+         if evidence_files < options.pins.Runner.max_samples then
+           [
+             Checks.module_finding ctx Finding.QL004 Finding.Info
+               (Printf.sprintf
+                  "partial ITF evidence: analysed %d of %d sampled trace files (%d states)"
+                  evidence_files options.pins.Runner.max_samples
+                  analysed_states)
+               None;
+           ]
+         else []
+       in
+       (* A file mixing accepted and refused states discloses the
+          refused count. File-level counts alone would hide it. *)
+       let refused_states =
+         List.fold_left
+           (fun n (trace : Runner.itf_trace) -> n + trace.Runner.refused)
+           0 traces
+       in
+       let refused_note =
+         if refused_states > 0 then
+           [
+             Checks.module_finding ctx Finding.QL004 Finding.Info
+               (Printf.sprintf
+                  "refused %d ITF state entries as shells (not state reads); the accepted states were analysed"
+                  refused_states)
+               None;
+           ]
+         else []
+       in
+       let leaf =
+         Checks.actions ctx
+         |> List.filter (fun (d : Ir.declaration) ->
+                d.Ir.name <> "init" && d.Ir.name <> "step"
+                && not (Checks.is_composer ctx d))
+       in
+       let uncovered =
+         List.filter_map
+           (fun (d : Ir.declaration) ->
+             if List.mem d.Ir.name observed then None
+             else
+               Some
+                 (Checks.decl_finding ctx Finding.QL004 Finding.Warn d
+                    (Printf.sprintf
+                       "action `%s` was not exercised in %d sampled traces (analysed %d of %d ITF trace files, %d states; sampled coverage, not proof of unreachability)"
+                       d.Ir.name options.pins.Runner.max_samples
+                       evidence_files options.pins.Runner.max_samples
+                       analysed_states)
+                    (Some "raise --max-samples/--max-steps or gate the action")))
+           leaf
+       in
+       Ok (evidence_note @ refused_note @ uncovered))
+
+(* The QL004 observation drive (quint 0.34 and later): one invocation per
+   candidate, the `Observations:` block parsed for the count, and the
+   count-to-finding rule of the spec's drive section. *)
+let check_observation_drive options ctx candidates =
+  let rec go acc = function
+    | [] -> Ok (List.rev acc)
+    | (d : Ir.declaration) :: rest -> (
+        let inv =
+          Runner.run_observation ~quint:options.quint
+            ~spec_path:(spec_path ctx) ~module_name:(module_name ctx)
+            ~pins:options.pins ~name:d.Ir.name
+        in
+        match inv.Runner.verdict with
+        | Run_disc.Did_not_run ->
+            run_failed "QL004 observations"
+              "the observation run did not complete (timeout, crash or empty output)"
+        | Run_disc.Failed | Run_disc.Passed -> (
+            let text = Runner.output_text inv in
+            let counts = Runner.parse_observation_counts text in
+            (* A completed run never exits 2 whatever the version: an absent
+               count line is the check's red. A run quint refused to execute
+               (a QNT-coded refusal or a runtime [error] line) is
+               analysis-incomplete. *)
+            let counted =
+              List.exists (fun (name, _, _) -> name = d.Ir.name) counts
+            in
+            if (not counted) && run_error_line text <> None then
+              run_failed "QL004 observations"
+                (Printf.sprintf
+                   "the observation run for `%s` did not execute: %s"
+                   d.Ir.name (Option.value ~default:"no error line" (run_error_line text)))
+            else if not counted then
+              go
+                (Checks.decl_finding ctx Finding.QL004 Finding.Fail d
+                   (Printf.sprintf
+                      "no observation count reported for `%s`"
+                      d.Ir.name)
+                   None
+                :: acc)
+                rest
+            else
+              let finding =
+                List.find_opt
+                  (fun (name, _, _) -> name = d.Ir.name)
+                  counts
+                |> function
+                | Some (_, 0, explored) ->
+                    Some
+                      (Checks.decl_finding ctx Finding.QL004 Finding.Fail d
+                         (Printf.sprintf
+                            "observation `%s` was reached in 0 of %d sampled traces (dead or not evaluated)"
+                            d.Ir.name explored)
+                         (Some
+                            "zero also covers a false init, no executed step and a deadlock; check the init run first"))
+                | _ -> None
+              in
+              go (Option.to_list finding @ acc) rest))
+  in
+  let* candidate_findings = go [] candidates in
+  let* coverage_findings = action_coverage options ctx in
+  Ok (candidate_findings @ coverage_findings)
+
+let check_witnesses options ctx ~init_ok ~observation_drive candidates =
   match candidates with
   | [] ->
       Ok
         [
           Checks.module_finding ctx Finding.QL004 Finding.Fail
-            "no state-reading val declaration can serve as a witness"
+            "no state-reading val or observation declaration can serve as a witness"
             (Some
                "add a `val` over the model state; a witness counts how many sampled traces reach it");
         ]
@@ -205,6 +934,7 @@ let check_witnesses options ctx ~init_ok candidates =
             "init did not establish a state; witness trace counts were not sampled"
             None;
         ]
+  | _ when observation_drive -> check_observation_drive options ctx candidates
   | _ ->
       let names = List.map (fun (d : Ir.declaration) -> d.Ir.name) candidates in
       let inv =
@@ -254,141 +984,8 @@ let check_witnesses options ctx ~init_ok candidates =
                 | Some (_n, _explored) -> None)
               candidates
           in
-          let prefix = tmp_prefix () in
-          let coverage =
-            Runner.run_coverage ~quint:options.quint ~spec_path:(spec_path ctx)
-              ~module_name:(module_name ctx) ~pins:options.pins ~out_prefix:prefix
-          in
-          match coverage.Runner.verdict with
-          | Run_disc.Did_not_run ->
-              run_failed "QL004 action coverage"
-                "the sampled coverage run did not complete"
-          | Run_disc.Failed ->
-              Ok
-                (witness_findings
-                @ [
-                    Checks.module_finding ctx Finding.QL004 Finding.Warn
-                      "the sampled coverage run failed; action coverage is unknown"
-                      None;
-                  ])
-          | Run_disc.Passed ->
-              let paths = itf_paths prefix options.pins.Runner.max_samples in
-              if paths = [] then
-                (* Quint exited 0 but wrote no ITF files: the coverage
-                   analysis has no evidence and did not complete:
-                   exit 2, never a warn-only report. *)
-                run_failed "QL004 action coverage"
-                  "the coverage run wrote no ITF evidence; action coverage was not analysed"
-              else
-              let decoded =
-                List.map
-                  (fun (index, path) -> (index, Runner.itf_trace path))
-                  paths
-              in
-              cleanup (List.map snd paths);
-              (match List.find_opt (function _, Error _ -> true | _ -> false) decoded with
-              | Some (index, Error reason) ->
-                  (* ITF files that exist but cannot be decoded are
-                     incomplete evidence. Treating them as zero observed
-                     actions would report every leaf action as unexercised
-                     (analysis-incomplete, exit 2). Name the evidence by its
-                     {seq} role, never by the absolute path - the path carries
-                     the per-run random temp name, so two identical runs would
-                     differ. *)
-                  run_failed "QL004 action coverage"
-                    (Printf.sprintf
-                       "the coverage ITF evidence for trace %d could not be decoded (%s); action coverage was not analysed"
-                       index reason)
-              | _ ->
-              let traces =
-                List.filter_map
-                  (function _, Ok (trace : Runner.itf_trace) -> Some trace | _ -> None)
-                  decoded
-              in
-              let observed =
-                List.sort_uniq String.compare
-                  (List.concat_map
-                     (fun (trace : Runner.itf_trace) -> trace.Runner.actions)
-                     traces)
-              in
-              let analysed_files = List.length traces in
-              let analysed_states =
-                List.fold_left
-                  (fun n (trace : Runner.itf_trace) -> n + trace.Runner.states)
-                  0 traces
-              in
-              (* The coverage verdict is about OBSERVED
-                 STATES. A decodable trace whose states carry no state object
-                 is not evidence: five such files must never read as complete
-                 coverage (analysis-incomplete, exit 2). *)
-              if analysed_states = 0 then
-                run_failed "QL004 action coverage"
-                  (Printf.sprintf
-                     "the coverage ITF evidence carried no observed states (read %d ITF trace files, 0 states); action coverage was not analysed"
-                     analysed_files)
-              else
-              (* Only a trace that contributed states is analysed evidence; an
-                 empty trace must not satisfy the partial-evidence gate. *)
-              let evidence_files =
-                List.length
-                  (List.filter
-                     (fun (trace : Runner.itf_trace) -> trace.Runner.states > 0)
-                     traces)
-              in
-              let evidence_note =
-                (* A partial ITF set is analysed, and the report says how
-                   much evidence was read. *)
-                if evidence_files < options.pins.Runner.max_samples then
-                  [
-                    Checks.module_finding ctx Finding.QL004 Finding.Info
-                      (Printf.sprintf
-                         "partial ITF evidence: analysed %d of %d sampled trace files (%d states)"
-                         evidence_files options.pins.Runner.max_samples
-                         analysed_states)
-                      None;
-                  ]
-                else []
-              in
-              (* A file mixing accepted and refused states discloses the
-                 refused count. File-level counts alone would hide it. *)
-              let refused_states =
-                List.fold_left
-                  (fun n (trace : Runner.itf_trace) -> n + trace.Runner.refused)
-                  0 traces
-              in
-              let refused_note =
-                if refused_states > 0 then
-                  [
-                    Checks.module_finding ctx Finding.QL004 Finding.Info
-                      (Printf.sprintf
-                         "refused %d ITF state entries as shells (not state reads); the accepted states were analysed"
-                         refused_states)
-                      None;
-                  ]
-                else []
-              in
-              let leaf =
-                Checks.actions ctx
-                |> List.filter (fun (d : Ir.declaration) ->
-                       d.Ir.name <> "init" && d.Ir.name <> "step"
-                       && not (Checks.is_composer ctx d))
-              in
-              let uncovered =
-                List.filter_map
-                  (fun (d : Ir.declaration) ->
-                    if List.mem d.Ir.name observed then None
-                    else
-                      Some
-                        (Checks.decl_finding ctx Finding.QL004 Finding.Warn d
-                           (Printf.sprintf
-                              "action `%s` was not exercised in %d sampled traces (analysed %d of %d ITF trace files, %d states; sampled coverage, not proof of unreachability)"
-                              d.Ir.name options.pins.Runner.max_samples
-                              evidence_files options.pins.Runner.max_samples
-                              analysed_states)
-                           (Some "raise --max-samples/--max-steps or gate the action")))
-                  leaf
-              in
-              Ok (witness_findings @ evidence_note @ refused_note @ uncovered))))
+          let* coverage_findings = action_coverage options ctx in
+          Ok (witness_findings @ coverage_findings)))
 
 (* ---- QL010 and QL011 ----------------------------------------------------- *)
 
@@ -397,59 +994,143 @@ let state_text text =
   | (_, state) :: _ when state <> "" -> state
   | _ -> "(state not printed)"
 
-let check_hold_at_init options ctx invariants =
-  if invariants = [] then
-    Ok
-      [
-        Checks.module_finding ctx Finding.QL010 Finding.Warn
-          "no `--invariant` declaration was supplied; QL010 was not evaluated"
-          None;
-      ]
-  else
-  let rec go acc = function
-    | [] -> Ok (List.rev acc)
-    | (d : Ir.declaration) :: rest -> (
-        let inv =
-          Runner.run_invariant ~quint:options.quint
-            ~spec_path:(spec_path ctx) ~module_name:(module_name ctx)
-            ~pins:options.pins ~invariant:d.Ir.name ~verbosity:2 ~max_steps:0
-            ~max_samples:1 ~mbt:false
-        in
-        match inv.Runner.verdict with
-        | Run_disc.Passed -> go acc rest
-        | Run_disc.Failed -> (
-            match run_error_line (Runner.output_text inv) with
-            | Some line ->
-                run_failed "QL010"
-                  (Printf.sprintf
-                     "the invariant run for `%s` did not execute: %s"
-                     d.Ir.name line)
-            | None ->
-                let finding =
-                  Checks.decl_finding ctx Finding.QL010 Finding.Fail d
-                    (Printf.sprintf
-                       "invariant `%s` is false at the initial state: %s"
-                       d.Ir.name (state_text (Runner.output_text inv)))
-                    (Some "fix the init action or the invariant")
-                in
-                go (finding :: acc) rest)
-        | Run_disc.Did_not_run ->
-            run_failed "QL010" "an invariant run at init did not complete")
-  in
-  go [] invariants
+(* One declaration, one verdict row: a declared invariant can be reached by
+   both the supplied-invariant drive and quint's own auto-check. The supplied
+   drive's finding carries the counterexample state, so it wins; the duplicate
+   is dropped, never added to the row as a second issue. *)
+let dedupe_ql010 named =
+  let seen = Hashtbl.create 8 in
+  List.filter
+    (fun (name, (f : Finding.finding)) ->
+      let key =
+        Printf.sprintf "%s|%d|%d|%s" f.Finding.source
+          f.Finding.location.Ir.start_pos.Ir.index
+          f.Finding.location.Ir.end_pos.Ir.index name
+      in
+      if Hashtbl.mem seen key then false
+      else begin
+        Hashtbl.add seen key ();
+        true
+      end)
+    named
 
-let check_after_actions options ctx invariants =
+(* QL010's verdict. On the 0.34 drive the audited unit's invariants are
+   auto-checked unconditionally (with or without witness candidates, with or
+   without supplied `--invariant` names): a violated declaration is a named
+   QL010 fail, and the not-evaluated note never shares the report with that
+   failure. A set the auto-check or a supplied name evaluated and passed is
+   named, with its declaring modules, whenever every declaration in it is
+   imported: an imported-only set would otherwise pass naming nothing,
+   and that holds whether or not a name was supplied. The note belongs to the
+   runs that evaluated nothing: under 0.33, and under 0.34 for an audited unit
+   whose invariant census - the entry module plus its unqualified imports -
+   holds no evaluable declaration. A mixed failure/pass report names no pass
+   set: the failure rows are the QL010 reading. *)
+let check_hold_at_init options ctx invariants ~drive ~drive_label
+    ~supplied_note =
+  let* auto, checked =
+    if drive then auto_check_at_init options ctx ~drive_label else Ok ([], [])
+  in
+  let note =
+    ( "",
+      Checks.module_finding ctx Finding.QL010 Finding.Warn
+        (match supplied_note with
+        | Some text -> text
+        | None -> "no `--invariant` declaration was supplied; QL010 was not evaluated")
+        None )
+  in
+  let pass_rows evaluated ~auto_checked =
+    let imported_only =
+      evaluated <> [] && List.for_all (fun e -> e.origin <> Entry) evaluated
+    in
+    if imported_only then
+      [
+        ( "",
+          Checks.module_finding ctx Finding.QL010 Finding.Info
+            (auto_check_pass_message ~drive_label ~auto_checked evaluated)
+            None );
+      ]
+    else []
+  in
+  let auto_evaluated = evaluated_of_checked ctx checked in
+  if invariants = [] then
+    match auto with
+    | _ :: _ -> Ok auto
+    | [] ->
+        if not drive then Ok [ note ]
+        else if auto_evaluated = [] then
+          if unit_invariant_decls ctx = [] then Ok [ note ] else Ok []
+        else Ok (pass_rows auto_evaluated ~auto_checked:true)
+  else
+    let rec go acc passes = function
+      | [] -> Ok (dedupe_ql010 (List.rev acc @ auto), List.rev passes)
+      | (declaring_module, d) :: rest -> (
+          let inv =
+            Runner.run_invariant ~quint:options.quint
+              ~spec_path:(spec_path ctx) ~module_name:(module_name ctx)
+              ~pins:options.pins ~invariant:d.Ir.name ~verbosity:2 ~max_steps:0
+              ~max_samples:1 ~mbt:false
+          in
+          match inv.Runner.verdict with
+          | Run_disc.Passed -> go acc ((declaring_module, d) :: passes) rest
+          | Run_disc.Failed -> (
+              match run_error_line (Runner.output_text inv) with
+              | Some line ->
+                  run_failed "QL010"
+                    (Printf.sprintf
+                       "the invariant run for `%s` did not execute: %s"
+                       d.Ir.name line)
+              | None ->
+                  let message =
+                    if declaring_module = module_name ctx then
+                      Printf.sprintf
+                        "invariant `%s` is false at the initial state: %s"
+                        d.Ir.name (state_text (Runner.output_text inv))
+                    else
+                      Printf.sprintf
+                        "invariant `%s` (imported from %s) is false at the initial state: %s"
+                        d.Ir.name declaring_module
+                        (state_text (Runner.output_text inv))
+                  in
+                  let finding =
+                    Checks.decl_finding ctx Finding.QL010 Finding.Fail d message
+                      (Some "fix the init action or the invariant")
+                  in
+                  go ((d.Ir.name, finding) :: acc) passes rest)
+          | Run_disc.Did_not_run ->
+              run_failed "QL010" "an invariant run at init did not complete")
+    in
+    let* failures, passes = go [] [] invariants in
+    let evaluated =
+      merge_evaluated auto_evaluated (evaluated_of_supplied ctx passes)
+    in
+    let auto_checked =
+      evaluated <> []
+      && List.for_all
+           (fun e -> List.mem e.evaluated_name checked)
+           evaluated
+    in
+    let rows =
+      if failures = [] && auto = [] then
+        pass_rows evaluated ~auto_checked
+      else []
+    in
+    Ok (failures @ rows)
+
+let check_after_actions options ctx invariants ~supplied_note =
   if invariants = [] then
     Ok
       [
         Checks.module_finding ctx Finding.QL011 Finding.Warn
-          "no `--invariant` declaration was supplied; QL011 was not evaluated"
+          (match supplied_note with
+          | Some text -> text
+          | None -> "no `--invariant` declaration was supplied; QL011 was not evaluated")
           None;
       ]
   else
   let rec go acc = function
     | [] -> Ok (List.rev acc)
-    | (d : Ir.declaration) :: rest -> (
+    | (declaring_module, d) :: rest -> (
         let inv =
           Runner.run_invariant ~quint:options.quint
             ~spec_path:(spec_path ctx) ~module_name:(module_name ctx)
@@ -474,10 +1155,18 @@ let check_after_actions options ctx invariants =
                       | Some name -> Printf.sprintf "after action `%s`" name
                       | None -> "after an action (name not attributed)"
                     in
+                    let message =
+                      if declaring_module = module_name ctx then
+                        Printf.sprintf "invariant `%s` is violated %s: %s"
+                          d.Ir.name action state
+                      else
+                        Printf.sprintf
+                          "invariant `%s` (imported from %s) is violated %s: %s"
+                          d.Ir.name declaring_module action state
+                    in
                     let finding =
                       Checks.decl_finding ctx Finding.QL011 Finding.Fail d
-                        (Printf.sprintf "invariant `%s` is violated %s: %s"
-                           d.Ir.name action state)
+                        message
                         (Some "this is a sampled counterexample, not a proof")
                     in
                     go (finding :: acc) rest
@@ -501,10 +1190,54 @@ let sample_note options ctx =
     None
 
 let run options ctx =
+  let* () =
+    match snd (unit_closure ctx) with
+    | None -> Ok ()
+    | Some (module_, target) ->
+        run_failed "audited unit"
+          (Printf.sprintf
+             "`export %s` in module `%s` names no module of this program"
+             target module_)
+  in
   let candidates = witness_candidates ctx in
-  let* invariants = invariant_decls ctx options.invariants in
+  (* One rule, one fold: the unit drives the supplied names it hosts; a name a drivable unit of the file hosts is that unit's
+     drive, and a name no drivable unit hosts is the contracted usage error.
+     The skip note is per-module truth: the reason this unit evaluated
+     nothing, never a claim about the invocation. *)
+  let hosted = List.filter (unit_provides ctx) options.invariants in
+  let* invariants =
+    if options.invariants = [] then Ok []
+    else if not (module_can_drive ctx) then
+      if program_can_drive ctx then Ok []
+      else
+        run_failed "invariant declaration"
+          (hostability_usage ctx (List.hd options.invariants))
+    else if hosted = options.invariants then invariant_decls ctx hosted
+    else if List.for_all (program_provides ctx) options.invariants then
+      invariant_decls ctx hosted
+    else
+      (* A name no drivable unit of the file hosts: the pinned usage error. *)
+      invariant_decls ctx options.invariants
+  in
+  let supplied_note =
+    if options.invariants = [] then None
+    else if not (module_can_drive ctx) then
+      Some
+        (Printf.sprintf
+           "module `%s` cannot host an invariant run (%s); this run-driving \
+            check was not evaluated here"
+           (module_name ctx) (hostability_reason ctx))
+    else if hosted = [] then
+      Some
+        "no supplied `--invariant` name resolves in the audited unit's scope; \
+         this run-driving check was not evaluated here"
+    else None
+  in
+  let drive_label = observed_drive ~quint:options.quint ~pins:options.pins in
+  let drive = Option.is_some drive_label in
+  let drive_label = Option.value ~default:"" drive_label in
   let ir_init = Checks.check_init_assignments ctx in
-  let* init = init_evidence options ctx in
+  let* init = init_evidence options ctx ~no_invariant:drive in
   let init_finding decl detail =
     match decl with
     | Some d ->
@@ -526,7 +1259,9 @@ let run options ctx =
           (Printf.sprintf "init raises an error: %s" detail)
   in
   let init_ok = init = Init_true in
-  let* witnesses = check_witnesses options ctx ~init_ok candidates in
+  let* witnesses =
+    check_witnesses options ctx ~init_ok ~observation_drive:drive candidates
+  in
   let skipped_notes check =
     if init_ok then []
     else
@@ -536,12 +1271,19 @@ let run options ctx =
           None;
       ]
   in
-  let* at_init =
-    if init_ok then check_hold_at_init options ctx invariants
-    else Ok (skipped_notes Finding.QL010)
+  let* at_init_named =
+    if init_ok then
+      check_hold_at_init options ctx invariants ~drive ~drive_label
+        ~supplied_note
+    else Ok []
+  in
+  let at_init =
+    if init_ok then List.map snd at_init_named
+    else skipped_notes Finding.QL010
   in
   let* after_actions =
-    if init_ok then check_after_actions options ctx invariants
+    if init_ok then
+      check_after_actions options ctx invariants ~supplied_note
     else Ok (skipped_notes Finding.QL011)
   in
   let note = if init_ok then [ sample_note options ctx ] else [] in

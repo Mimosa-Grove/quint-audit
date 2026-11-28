@@ -122,7 +122,8 @@
         "start": {"$ref": "#/$defs/position", "description": "Every finding carries a span; a module-level finding carries the module span."},
         "end": {"$ref": "#/$defs/position"},
         "message": {"type": "string"},
-        "suggestion": {"type": ["string", "null"]}
+        "suggestion": {"type": ["string", "null"]},
+        "owner": {"type": ["string", "null"], "description": "On a coverage row (check QP005): the check that owns the declaration's class for the property question, or null when none does. Other findings carry no owner."}
       }
     }
   }

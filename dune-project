@@ -1,6 +1,6 @@
 (lang dune 3.17)
 (name quint-audit)
-(version 0.1.0)
+(version 0.2.0)
 (generate_opam_files true)
 
 (package

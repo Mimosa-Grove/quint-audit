@@ -380,6 +380,8 @@ let decode_program_inner ~ir ~map ~source_path ~source_text =
       | "temporal" -> Ir.Temporal
       | "run" -> Ir.Run
       | "def" -> Ir.PlainDef
+      | "invariant" -> Ir.Invariant
+      | "observation" -> Ir.Observation
       | s -> Ir.OtherQualifier s
     in
     let decode_opt_string fs path name =
@@ -405,11 +407,18 @@ let decode_program_inner ~ir ~map ~source_path ~source_text =
         | "import" ->
             let* proto_name = decode_opt_string fs path "protoName" in
             let* qualified_name = decode_opt_string fs path "qualifiedName" in
-            Ok (Ir.NonSubject (Ir.Import { proto_name; qualified_name }))
+            let* def_name = decode_opt_string fs path "defName" in
+            Ok
+              (Ir.NonSubject
+                 (Ir.Import { proto_name; qualified_name; def_name }))
         | "instance" ->
             let* proto_name = decode_opt_string fs path "protoName" in
             let* qualified_name = decode_opt_string fs path "qualifiedName" in
             Ok (Ir.NonSubject (Ir.Instance { proto_name; qualified_name }))
+        | "export" ->
+            let* proto_name = decode_opt_string fs path "protoName" in
+            let* def_name = decode_opt_string fs path "defName" in
+            Ok (Ir.NonSubject (Ir.Export { proto_name; def_name }))
         | "assume" ->
             let* assumption_json = req fs path "assumption" "object" in
             let* assumption =

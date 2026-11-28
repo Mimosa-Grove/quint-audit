@@ -1,0 +1,60 @@
+
+  qcalc
+    ok r_implies_tautology passed 1 test(s)
+    ok r_or_not_tautology passed 1 test(s)
+    ok r_and_not_contradiction passed 1 test(s)
+    ok r_iff_not_contradiction passed 1 test(s)
+    ok r_or_varies passed 1 test(s)
+    ok r_wrap_varies passed 1 test(s)
+    ok r_eq_identity passed 1 test(s)
+    ok r_eq_node_identity passed 1 test(s)
+    ok r_eq_distinct_varies passed 1 test(s)
+    ok r_neq_identity_false passed 1 test(s)
+    ok r_spine_unknown passed 1 test(s)
+    ok r_spine_eq_unknown passed 1 test(s)
+    ok r_spine_refused passed 1 test(s)
+    ok r_sound_true_all_assignments passed 1 test(s)
+    ok r_sound_false_all_assignments passed 1 test(s)
+    ok r_invariant_is_property_subject passed 1 test(s)
+    ok r_observation_is_property_subject passed 1 test(s)
+    ok r_parameterised_observation_not_subject passed 1 test(s)
+    ok r_action_not_property_subject passed 1 test(s)
+    1) r_parameterised_val_is_property_subject failed after 1 test(s)
+    2) r_parameterised_pureval_is_property_subject failed after 1 test(s)
+    3) r_parameterised_temporal_is_property_subject failed after 1 test(s)
+    ok r_void_true_is_a_fail passed 1 test(s)
+    ok r_void_false_is_a_fail passed 1 test(s)
+    ok r_varying_body_passes passed 1 test(s)
+
+  22 passing (1431ms)
+  3 failed
+
+  1) r_parameterised_val_is_property_subject:
+       Error [QNT508]: Expect condition does not hold true
+        at spec/mutants/qcalc-m-g.qnt:388:49
+        388:   run r_parameterised_val_is_property_subject = all { body' = b_or_xy }.expect(
+                                                             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        389:     admittedAsProperty({ qualifier: QUAL_VAL, nullary: false }))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0xdce590e19c0afa19 --match=r_parameterised_val_is_property_subject to repeat.
+  2) r_parameterised_pureval_is_property_subject:
+       Error [QNT508]: Expect condition does not hold true
+        at spec/mutants/qcalc-m-g.qnt:390:53
+        390:   run r_parameterised_pureval_is_property_subject = all { body' = b_or_xy }.expect(
+                                                                 ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        391:     admittedAsProperty({ qualifier: QUAL_PUREVAL, nullary: false }))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0x588c8321e3016089 --match=r_parameterised_pureval_is_property_subject to repeat.
+  3) r_parameterised_temporal_is_property_subject:
+       Error [QNT508]: Expect condition does not hold true
+        at spec/mutants/qcalc-m-g.qnt:392:54
+        392:   run r_parameterised_temporal_is_property_subject = all { body' = b_or_xy }.expect(
+                                                                  ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+        393:     admittedAsProperty({ qualifier: QUAL_TEMPORAL, nullary: false }))
+             ^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^^
+    Use --seed=0x65f2ba5a2d6285b6 --match=r_parameterised_temporal_is_property_subject to repeat.
+
+
+  Use --verbosity=3 to show executions.
+  Further debug with: quint test --verbosity=3 spec/mutants/qcalc-m-g.qnt
+error: Tests failed

@@ -1,0 +1,4 @@
+# The row carries no :discharged field at all, and its horizon holds
+# an escaped quote before an in-value ":discharged true". The row is
+# malformed: the parse must fail (exit 2), never accept it as discharged.
+{:class "property" :owner "QP001" :horizon "note: \" :discharged true" :discharge-check "QP001" :discharge-date "2026-11-25"}

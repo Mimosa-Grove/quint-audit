@@ -5,24 +5,50 @@
 stages:
   - test
 
+# The coverage-horizon debt clock: red by design while the three debt rows
+# (`run`, `plain-def`, `action`) live. The lint's rc 1 is the debt record -
+# a row retires only when an owning check exists and its horizon is
+# discharged with evidence in the registry.
+coverage-horizons:
+  stage: test
+  image: ocaml/opam:debian-12-ocaml-5.3
+  before_script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - opam install . --deps-only --with-test --yes
+  script:
+    - opam exec -- dune build
+    - opam exec -- dune exec bin/horizon_lint.exe
+
 test:
   stage: test
   image: ocaml/opam:debian-12-ocaml-5.3
   before_script:
     # The runner clones the repo as root and the job runs as the opam
     # user; git's dubious-ownership guard makes every git call exit 128
-    # in that checkout (the mark-task first-pipeline lesson). opam runs
+    # in that checkout. opam runs
     # git ls-files while resolving dependencies, so this comes first.
     - git config --global --add safe.directory "$CI_PROJECT_DIR"
     - sudo apt-get update -qq
     - sudo apt-get install -y -qq nodejs npm
     - export PATH="$(npm prefix -g)/bin:$PATH"
+    # Runtime dependency: quint, two pinned versions. The suite resolves
+    # `quint` from PATH and its 15 version-gated cells skip below 0.34, so
+    # CI runs the suite TWICE - 0.34.0 first on PATH (227 run, 0 skips),
+    # then 0.33.1 (212 run, 15 skips). The pins move by a recorded
+    # commit, never silence.
     - sudo npm install -g @informalsystems/quint@0.33.1
+    - sudo npm install --prefix "$HOME/quint034" @informalsystems/quint@0.34.0
+    - test "$("$HOME/quint034/node_modules/.bin/quint" --version)" = "0.34.0"
     - test "$(quint --version)" = "0.33.1"
     - opam install . --deps-only --with-test --yes
   script:
     - opam exec -- dune build
-    - opam exec -- dune runtest --force
+    # 0.34.0 side: every cell runs, none skips - the count asserts it.
+    - PATH="$HOME/quint034/node_modules/.bin:$PATH" opam exec -- dune runtest --force > /tmp/suite-034.log 2>&1
+    - grep -q "227 tests" /tmp/suite-034.log
+    # 0.33.1 side: the fifteen 0.34-only cells skip, the rest run.
+    - opam exec -- dune runtest --force > /tmp/suite-033.log 2>&1
+    - grep -q "212 tests" /tmp/suite-033.log
   artifacts:
     when: on_failure
     expire_in: 1 week

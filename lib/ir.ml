@@ -57,8 +57,16 @@ let expr_id = function
   | Unknown n -> n.id
 
 type non_subject =
-  | Import of { proto_name : string option; qualified_name : string option }
+  | Import of {
+      proto_name : string option;
+      qualified_name : string option;
+      def_name : string option;  (* "*" for `import M.*`, absent for `import M` *)
+    }
   | Instance of { proto_name : string option; qualified_name : string option }
+  | Export of {
+      proto_name : string option;
+      def_name : string option;  (* "*" for `export M.*`, a name for `export M.x` *)
+    }
   | Assume of { assumption : expr }
   | Unmodelled of { kind : string }
 
@@ -77,6 +85,8 @@ type qualifier =
   | Temporal
   | Run
   | PlainDef
+  | Invariant
+  | Observation
   | OtherQualifier of string
 
 type declaration = {
@@ -124,6 +134,7 @@ let string_of_decl_kind = function
   | Def -> "def"
   | NonSubject (Import _) -> "import"
   | NonSubject (Instance _) -> "instance"
+  | NonSubject (Export _) -> "export"
   | NonSubject (Assume _) -> "assume"
   | NonSubject (Unmodelled { kind }) -> kind
 
@@ -135,6 +146,8 @@ let string_of_qualifier = function
   | Temporal -> "temporal"
   | Run -> "run"
   | PlainDef -> "def"
+  | Invariant -> "invariant"
+  | Observation -> "observation"
   | OtherQualifier s -> s
 
 let opcode_of_string = function

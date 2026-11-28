@@ -1,0 +1,3 @@
+# An unescaped evidence mention inside the horizon value leaves
+# a bare atom outside any field. Malformed, never fabricated evidence.
+{:class "property" :owner "QP001" :horizon "documents :discharge-check "QP001" as evidence" :discharged true}

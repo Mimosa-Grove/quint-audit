@@ -1,0 +1,2 @@
+# A bare :discharged with no value is malformed, never a discharge.
+{:class "property" :owner "QP001" :horizon "h" :discharged}

@@ -1,0 +1,9 @@
+An example execution:
+
+[State 0] { tick: 0 }
+
+[violation] Found an issue (117ms at 34 traces/second).
+  ❌ i_property_qualifier_is_checked
+Use --verbosity=3 to show executions.
+Use --seed=0xdc54e545978d58c0 --backend=rust to reproduce.
+error: Invariant violated
