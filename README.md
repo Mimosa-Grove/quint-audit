@@ -5,10 +5,8 @@ existing `.qnt` file, decodes quint's own parse IR into typed OCaml
 structures, and reports structural findings. No LLM is involved. No
 `quint verify` is invoked.
 
-Specifications audited, proofs grafted.
-
 Status: v0.2.0. Check ids, exit codes and the report schema are the stable contract. The check semantics are modelled in Quint and verified with killed mutants. Every check was exercised against the published
-Mimosa-Grove/quint-corpus (75 entries). Remaining provisional through v0.x: individual severities and message wording, which may move as the corpus grows.
+Mimosa-Grove/quint-corpus (75 entries).
 
 ## What it does
 
@@ -555,8 +553,7 @@ its warn.
 
 ## Licence
 
-AGPLv3. The full licence text is in [`LICENSE`](LICENSE), taken from
-gnu.org and byte-verified.
+AGPLv3. The full licence text is in [`LICENSE`](LICENSE).
 
 The AGPL licence governs the linter's own code only. Findings it
 produces and the specs it analyses are not derivative works of the
