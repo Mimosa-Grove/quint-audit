@@ -2,6 +2,14 @@
 # gate. quint is installed at the pinned version and its presence is asserted,
 # so the integration cells never skip silently.
 
+# tag pushes do not spawn pipelines - the branch pipeline on the same sha
+# is the release verification; the tag stays a pointer.
+workflow:
+  rules:
+    - if: $CI_COMMIT_TAG
+      when: never
+    - if: $CI_COMMIT_BRANCH
+
 stages:
   - test
 

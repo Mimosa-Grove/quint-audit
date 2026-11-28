@@ -1,7 +1,10 @@
 name: ci
 
+# tag pushes do not trigger - the branch pipeline on the same sha is the
+# release verification; the tag stays a pointer.
 on:
   push:
+    branches: ["**"]
   pull_request:
 
 jobs:
