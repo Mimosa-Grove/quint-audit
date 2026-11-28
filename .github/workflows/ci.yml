@@ -20,13 +20,18 @@ jobs:
       - run: opam exec -- dune build
       # The lint's designed red: rc 1 while the three debt rows live. The
       # job asserts the debt clock's exact state - a new debt row, a
-      # returned row or a discharge drifts the assertions and fails.
-      - run: opam exec -- dune exec bin/horizon_lint.exe > /tmp/horizons.log 2>&1 || rc=$?
-      - run: test "${rc:-0}" = "1"
-      - run: test "$(grep -c 'horizon-lint: FAIL' /tmp/horizons.log)" = "3"
-      - run: grep -q "FAIL run:" /tmp/horizons.log
-      - run: grep -q "FAIL plain-def:" /tmp/horizons.log
-      - run: grep -q "FAIL action:" /tmp/horizons.log
+      # returned row or a discharge drifts the assertions and fails. The
+      # greps carry no colon-space: a plain YAML scalar cannot hold one.
+      # one shell: each `run:` step is a fresh process, so `rc` does not
+      # survive a step boundary; github runs the block under bash -e, so
+      # any drift from the designed red fails the job.
+      - run: |
+          opam exec -- dune exec bin/horizon_lint.exe > /tmp/horizons.log 2>&1 || rc=$?
+          test "${rc:-0}" = "1"
+          test "$(grep -c horizon-lint /tmp/horizons.log)" = "3"
+          grep -q "FAIL run" /tmp/horizons.log
+          grep -q "FAIL plain-def" /tmp/horizons.log
+          grep -q "FAIL action" /tmp/horizons.log
   build:
     runs-on: ubuntu-latest
     steps:
