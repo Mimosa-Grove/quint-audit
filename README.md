@@ -99,11 +99,12 @@ opam exec -- dune build
 # binary: _build/default/bin/quint_audit_cli.exe
 ```
 
-Quint itself is a runtime dependency: quint 0.33.1, or 0.34.0 for its
-new definition kinds (`invariant`, `observation`). Install quint 0.33.1:
+Quint itself is a runtime dependency: quint 0.34.0, or quint 0.33.1
+for the pre-0.34 surface (the version choice is the only comparison
+the tool makes). Install quint 0.34.0:
 
 ```sh
-npm i @informalsystems/quint@0.33.1 -g
+npm i @informalsystems/quint@0.34.0 -g
 ```
 
 `quint-audit` finds `quint` on PATH, or takes an explicit path with
@@ -256,7 +257,7 @@ jobs:
       - uses: actions/setup-node@v4
         with:
           node-version: 20
-      - run: npm install -g @informalsystems/quint@0.33.1
+      - run: npm install -g @informalsystems/quint@0.34.0
       - uses: ocaml/setup-ocaml@v3
         with:
           ocaml-compiler: "5.3"
@@ -510,10 +511,10 @@ partial parse.
   eight 0.34.0 synthetic entries parse under quint 0.34.0; 0.33.1
   refuses them at parse (QNT000). A full-corpus sweep runs under
   0.34.0; the 0.33.1 sweep asserts the eight refusals. The CI workflows
-  do not sweep the corpus: the CI pin stays on 0.33.1 and runs the
-  suite. The sweep is a development-time gate; corpus entries are never
-  edited to reduce findings, so the counters stay comparable across
-  releases.
+  do not sweep the corpus: they install both pinned versions and run
+  the suite under each. The sweep is a development-time gate; corpus
+  entries are never edited to reduce findings, so the counters stay
+  comparable across releases.
 - **Every check premise is verified against the quint 0.33.1 source.**
   QP003's premise does not hold (the parser toposorts declarations), so
   the check is not emitted.
