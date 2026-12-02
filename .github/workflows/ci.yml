@@ -47,8 +47,8 @@ jobs:
           node-version: 20
       # Runtime dependency: quint, two pinned versions. The suite resolves
       # `quint` from PATH and its 15 version-gated cells skip below 0.34, so
-      # CI runs the suite TWICE - 0.34.0 first on PATH (227 run, 0 skips),
-      # then 0.33.1 (212 run, 15 skips). The pins move by a recorded
+      # CI runs the suite TWICE - 0.34.0 first on PATH (228 run, 0 skips),
+      # then 0.33.1 (213 run, 15 skips). The pins move by a recorded
       # commit, never silence.
       - run: npm install -g @informalsystems/quint@0.33.1
       - run: npm install --prefix "$HOME/quint034" @informalsystems/quint@0.34.0
@@ -58,11 +58,11 @@ jobs:
         run: opam install . --deps-only --with-test
       - name: Build
         run: opam exec -- dune build
-      - name: Test (quint 0.34.0 - 227 run, 0 skips)
+      - name: Test (quint 0.34.0 - 228 run, 0 skips)
         run: |
           PATH="$HOME/quint034/node_modules/.bin:$PATH" opam exec -- dune runtest --force > /tmp/suite-034.log 2>&1
-          grep -q "227 tests" /tmp/suite-034.log
-      - name: Test (quint 0.33.1 - 212 run, 15 skips)
+          grep -q "228 tests" /tmp/suite-034.log
+      - name: Test (quint 0.33.1 - 213 run, 15 skips)
         run: |
           opam exec -- dune runtest --force > /tmp/suite-033.log 2>&1
-          grep -q "212 tests" /tmp/suite-033.log
+          grep -q "213 tests" /tmp/suite-033.log

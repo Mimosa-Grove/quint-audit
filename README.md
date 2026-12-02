@@ -5,7 +5,7 @@ existing `.qnt` file, decodes quint's own parse IR into typed OCaml
 structures, and reports structural findings. No LLM is involved. No
 `quint verify` is invoked.
 
-Status: v0.2.0. Check ids, exit codes and the report schema are the stable contract. The check semantics are modelled in Quint and verified with killed mutants. Every check was exercised against the published
+Status: v0.2.1. Check ids, exit codes and the report schema are the stable contract. The check semantics are modelled in Quint and verified with killed mutants. Every check was exercised against the published
 Mimosa-Grove/quint-corpus (75 entries).
 
 ## What it does
@@ -497,11 +497,11 @@ partial parse.
 
 ## Verification
 
-- **A 227-test suite** (`dune test`): fixture pairs for every check
+- **A 228-test suite** (`dune test`): fixture pairs for every check
   (a violating fixture and a clean fixture), decoder refusal cells for
   every schema class the decoder models and every class it refuses,
-  plus exit-code fixtures for 0, 1 and 2. 227 cells run under quint
-  0.34.0; under 0.33.1 the fifteen 0.34-only cells skip, so 212 run.
+  plus exit-code fixtures for 0, 1 and 2. 228 cells run under quint
+  0.34.0; under 0.33.1 the fifteen 0.34-only cells skip, so 213 run.
 - **The published quint-corpus repository of real Quint files**
   ([Mimosa-Grove/quint-corpus](https://github.com/Mimosa-Grove/quint-corpus))
   holds 75 entries. 47 first-party, 18 third-party (ChonkyBFT,

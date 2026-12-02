@@ -1,6 +1,6 @@
 (lang dune 3.17)
 (name quint-audit)
-(version 0.2.0)
+(version 0.2.1)
 (generate_opam_files true)
 
 (package
@@ -17,7 +17,7 @@
  (depends
   (ocaml (>= 5.3))
   dune
-  yojson
+  (yojson (>= 3.0))
   cmdliner
   (alcotest :with-test)
   (qcheck :with-test)

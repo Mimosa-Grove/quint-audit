@@ -139,18 +139,23 @@ let get ~quint ~spec_path ~flags =
   match read_text spec_path with
   | Error err -> Error err
   | Ok source_text -> (
+      (* The source checks precede quint resolution: a non-ASCII refusal is
+         a property of the input, never of PATH. *)
       match Ir_decode.non_ascii_offset source_text with
       | Some offset -> Error (Analysis.Non_ascii { path = spec_path; offset })
-      | None ->
-          let source_sha256 = Sha256.digest_bytes source_text in
-          let key = source_sha256 ^ "|" ^ spec_path ^ "|" ^ flags in
-          match Hashtbl.find_opt cache key with
-          | Some payload -> Ok payload
-          | None -> (
-              match
-                parse_once ~quint ~spec_path ~source_text ~source_sha256 ~flags
-              with
-              | Error err -> Error err
-              | Ok payload ->
-                  Hashtbl.replace cache key payload;
-                  Ok payload))
+      | None -> (
+          match Quint_parse.resolve ~quint with
+          | Error reason -> Error (Analysis.Internal { path = spec_path; reason })
+          | Ok quint ->
+              let source_sha256 = Sha256.digest_bytes source_text in
+              let key = source_sha256 ^ "|" ^ spec_path ^ "|" ^ flags in
+              match Hashtbl.find_opt cache key with
+              | Some payload -> Ok (payload, quint)
+              | None -> (
+                  match
+                    parse_once ~quint ~spec_path ~source_text ~source_sha256 ~flags
+                  with
+                  | Error err -> Error err
+                  | Ok payload ->
+                      Hashtbl.replace cache key payload;
+                      Ok (payload, quint))))

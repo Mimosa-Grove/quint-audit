@@ -2880,6 +2880,38 @@ let test_pipeline_errors () =
       (function Analysis.Parse_failed _ -> true | _ -> false)
       (Lint.run { Lint.quint = None; threshold = `Fail } (fixture_path "bad_parse"))
 
+(* The CI environment installs the library but not quint. A non-ASCII
+   source is refused before the tool needs quint, so the classification
+   follows the input, never PATH. An ASCII source without quint stays the
+   missing-quint error. *)
+let test_pipeline_non_ascii_without_quint () =
+  let saved_path = Sys.getenv_opt "PATH" in
+  let restore () =
+    match saved_path with
+    | Some path -> Unix.putenv "PATH" path
+    | None -> Unix.putenv "PATH" ""
+  in
+  Fun.protect
+    ~finally:restore
+    (fun () ->
+      Unix.putenv "PATH" "/nonexistent-quint-path";
+      let describe = Analysis.describe ~quint_path:"quint" in
+      (match
+         Lint.run { Lint.quint = None; threshold = `Fail }
+           (fixture_path "bad_nonascii")
+       with
+      | Error (Analysis.Non_ascii _) -> ()
+      | Error error ->
+          failf "non-ASCII input without quint classified as %s" (describe error)
+      | Ok _ -> failf "non-ASCII input produced a report without quint");
+      match
+        Lint.run { Lint.quint = None; threshold = `Fail } (fixture_path "clean")
+      with
+      | Error (Analysis.Internal _) -> ()
+      | Error error ->
+          failf "an ASCII input without quint classified as %s" (describe error)
+      | Ok _ -> failf "an ASCII input produced a report without quint")
+
 let masked_doc doc =
   match json_field "quint" doc with
   | `Assoc fs ->
@@ -5762,6 +5794,8 @@ let () =
             test_pipeline_ql009_entry_only;
           Alcotest.test_case "parse-once cache" `Quick test_pipeline_cache;
           Alcotest.test_case "analysis errors exit 2" `Quick test_pipeline_errors;
+          Alcotest.test_case "non-ASCII classified without quint" `Quick
+            test_pipeline_non_ascii_without_quint;
           Alcotest.test_case "two-run stability" `Quick test_report_two_run_stability;
           Alcotest.test_case "full clean exits 0" `Quick test_full_clean;
           Alcotest.test_case "full violation names the action" `Quick test_full_violation;

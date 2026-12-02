@@ -33,12 +33,9 @@ let run (options : options) spec_path =
   if not (Sys.file_exists spec_path) then
     Error (Analysis.Io { path = spec_path; reason = "no such file" })
   else
-    match Quint_parse.resolve ~quint:options.quint with
-    | Error reason -> Error (Analysis.Internal { path = spec_path; reason })
-    | Ok quint -> (
-        match Ir_facts.get ~quint ~spec_path ~flags:"lint-v1" with
-        | Error err -> Error err
-        | Ok payload ->
+    match Ir_facts.get ~quint:options.quint ~spec_path ~flags:"lint-v1" with
+    | Error err -> Error err
+    | Ok (payload, _) ->
             let findings =
               List.concat_map
                 (fun (m : Ir.module_) ->
@@ -60,19 +57,16 @@ let run (options : options) spec_path =
                 report;
                 human = Report.human report;
                 json = Report.json_string report;
-              })
+              }
 
 let run_full (options : options) (config : run_config) spec_path =
   let spec_path = resolve_spec_path spec_path in
   if not (Sys.file_exists spec_path) then
     Error (Analysis.Io { path = spec_path; reason = "no such file" })
   else
-    match Quint_parse.resolve ~quint:options.quint with
-    | Error reason -> Error (Analysis.Internal { path = spec_path; reason })
-    | Ok quint -> (
-        match Ir_facts.get ~quint ~spec_path ~flags:"full-v1" with
-        | Error err -> Error err
-        | Ok payload ->
+    match Ir_facts.get ~quint:options.quint ~spec_path ~flags:"full-v1" with
+    | Error err -> Error err
+    | Ok (payload, quint) ->
             let pins =
               Runner.
                 {
@@ -129,4 +123,4 @@ let run_full (options : options) (config : run_config) spec_path =
                     report;
                     human = Report.human report;
                     json = Report.json_string report;
-                  }))
+                  })
