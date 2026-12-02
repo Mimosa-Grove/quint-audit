@@ -169,7 +169,11 @@ let set_span_end key index map =
       replace_map_entry key (`List [ src; start; finish ]) map
   | _ -> failf "span %s has no object end position" key
 
-let imported_spec name = Filename.concat fixture_dir ("specs/" ^ name ^ ".qnt")
+(* The map carries the caller's path form, and the fixtures record the relative
+   forward-slash form (test/fixtures/README.md). Filename.concat would emit a
+   platform separator here and change the value the source-attribution cells
+   assert about, because the finding echoes the map's path verbatim. *)
+let imported_spec name = fixture_dir ^ "/specs/" ^ name ^ ".qnt"
 
 let last_brace_offset name =
   let s = read_file (imported_spec name) in
