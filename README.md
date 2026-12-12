@@ -84,7 +84,15 @@ replacement.
 
 ## Install
 
-From source. You need OCaml 5.3, dune and opam.
+The opam package is
+[`quint-audit`](https://github.com/ocaml/opam-repository/tree/master/packages/quint-audit).
+Version 0.2.2 is in the opam repository:
+
+```sh
+opam install quint-audit
+```
+
+To build from a checkout instead, you need OCaml 5.3, dune and opam:
 
 ```sh
 opam install . --yes
