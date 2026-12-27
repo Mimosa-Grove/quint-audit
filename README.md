@@ -7,9 +7,6 @@ structures, and reports structural findings. No LLM is involved. No
 
 [https://mimosagrove.tech](https://mimosagrove.tech/orchard/quint-audit/)
 
-Status: v0.2.2. Check ids, exit codes and the report schema are the stable contract. The check semantics are modelled in Quint and verified with killed mutants. Every check was exercised against the published
-Mimosa-Grove/quint-corpus (75 entries).
-
 ## What it does
 
 [Quint Studio](https://quint.sh/product) runs quality checks on the specs it generates, but so far it cannot
