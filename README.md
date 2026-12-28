@@ -24,12 +24,11 @@ and a stable JSON document. quint-audit has been built for CI.
 
 ## Why it exists
 
-`quint verify` answers "does an invariant break within N steps?". It
-cannot ask whether the spec is well built. An action that skips a
-variable, a tautological invariant, a dead branch, a missing witness:
+`quint verify` answers "does an invariant break within N steps?". It is deterministic and does not make a judgement about whether the specification is well built. If an action skips a
+variable, a tautological invariant, a dead branch or a witness is missing:
 none of these is a model-checking question. A spec can verify green and
 still be vacuous or unmaintainable. `quint-audit` asks the build-discipline
-questions, at parse cost.
+questions.
 
 The Quint LLM kit's review is a model's judgement on one spec at a time; quint-audit
 is a deterministic checker, and an IR run gives byte-identical
