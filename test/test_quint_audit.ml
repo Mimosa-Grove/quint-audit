@@ -850,7 +850,7 @@ let test_rundisc_table () =
             (completed && proved))
       | Run_disc.Failed -> (
           (* i_failed_requires_proof: rc nonzero AND failure evidence - the
-             failure summary, an observation outcome, or an auto-checked
+             failure summary, an observation outcome or an auto-checked
              invariant failure. *)
           Alcotest.(check bool) "failed needs rc nonzero" true
             (f.Run_disc.rc = Run_disc.Nonzero);
@@ -1114,6 +1114,57 @@ let test_drive_keyed_on_version () =
       ("not-a-version", witness);
     ]
 
+(* The QNT501 non-enumerable refusal predicate: only a QNT501 whose message
+   names the non-enumerable set qualifies; another QNT501 class and another
+   QNT code do not. *)
+let test_runner_non_enumerable_refusal () =
+  Alcotest.(check (option string))
+    "the QNT501 non-enumerable line is the refusal"
+    (Some "Error [QNT501]: Infinite set Nat is non-enumerable")
+    (Runner.non_enumerable_refusal
+       " Error [QNT501]: Infinite set Nat is non-enumerable\n\n error: Runtime error");
+  let absent label text =
+    Alcotest.(check (option string)) label None
+      (Runner.non_enumerable_refusal text)
+  in
+  absent "another QNT501 class is not the refusal"
+    "Error [QNT501]: Name 'init' is not an action";
+  absent "a different QNT code is not the refusal"
+    "Error [QNT503]: Division by zero";
+  absent "no error line is not the refusal" "[ok] No violation found"
+
+(* The refusal location parser: the QNT501 non-enumerable shape yields its
+   file, line and column. The init-layer and drive-layer ties read this
+   location; the excerpt text is never consulted. A different code, a
+   non-enumerable message, a malformed location line, a missing excerpt line
+   or a missing error line fails closed. *)
+let test_runner_refusal_location () =
+  let shape ?(code = "QNT501")
+      ?(message = "Infinite set Nat is non-enumerable")
+      ?(at = "  at /tmp/spec.qnt:7:33")
+      ?(excerpt =
+          "  7:   observation unbounded = and { Nat.forall(n => x + n >= x) }")
+      () =
+    Printf.sprintf
+      "\n Error [%s]: %s\n\n%s\n%s\n   ^^^^^^^^^^^^^^^^^^^^^^^^^^^\n\nerror: Runtime error\n"
+      code message at excerpt
+  in
+  Alcotest.(check (option (triple string string string)))
+    "the refusal location is parsed" (Some ("/tmp/spec.qnt", "7", "33"))
+    (Runner.refusal_location (shape ()));
+  let absent label text =
+    Alcotest.(check (option (triple string string string))) label None
+      (Runner.refusal_location text)
+  in
+  absent "a different QNT code is not the refusal" (shape ~code:"QNT503" ());
+  absent "a QNT501 that is not non-enumerable is not the refusal"
+    (shape ~message:"Name 'init' is not an action" ());
+  absent "a malformed location line fails closed"
+    (shape ~at:"  at not-a-location" ());
+  absent "a location with no following line fails closed"
+    "\n Error [QNT501]: Infinite set Nat is non-enumerable\n\n  at /tmp/spec.qnt:7:33";
+  absent "no error line is not the refusal" "[ok] No violation found"
+
 let test_runner_state_parse () =
   let text =
     "An example execution:\n\n[State 0] { mbt::actionTaken: \"init\", x: 0 }\n\n\
@@ -1176,7 +1227,7 @@ let check_clean check fixture =
   Alcotest.(check int) (fixture ^ " passes " ^ Finding.string_of_check check) 0
     (List.length findings)
 
-(* A2-8: one defined filter behaviour for every clean QP002 cell - no fail
+(* one defined filter behaviour for every clean QP002 cell - no fail
    and no warn. An info row is a designed disclosure (an unmodelled-spine
    note), never a regression; a demoted QP002 finding still fails here. *)
 let qp002_no_fail_or_warn fixture =
@@ -1377,7 +1428,7 @@ let test_qp001_pure_tautology () =
     findings
 
 (* The nullary guard is scoped to the shape it was written
-   for. A parameterised plain val, a parameterised Temporal, and a pure def
+   for. A parameterised plain val, a parameterised Temporal and a pure def
    whose parameter is unused are reporting subjects. *)
 let test_ql006_parameterised_subjects () =
   let findings =
@@ -1709,7 +1760,7 @@ let test_qp002_genuine_read () =
 let test_qp002_let_shadow () = qp002_no_fail_or_warn "qp002_let_shadow"
 
 let test_clean_spec () =
-  (* A2-8: one defined filter behaviour for every clean assertion - no fail
+  (* one defined filter behaviour for every clean assertion - no fail
      and no warn. An info row is a designed disclosure (a coverage row, an
      unmodelled-spine note), never a regression; a demoted finding still
      fails here. *)
@@ -1950,7 +2001,7 @@ let test_horizons_evidenced_row_passes () =
   Alcotest.(check int) "only the three absent live rows fail" 3
     (List.length failures)
 
-(* A2-7: trailing junk after the closing brace, and a second row on one
+(* trailing junk after the closing brace, and a second row on one
    line, are rejected - never silently ignored, never silently dropped. *)
 let test_horizons_parser_rejects () =
   List.iter
@@ -1960,7 +2011,7 @@ let test_horizons_parser_rejects () =
       | Ok _ -> failf "%s: a malformed registry must not parse" name)
     [ "trailing-junk.jdn"; "two-per-line.jdn" ]
 
-(* RA-3: a discharge check owns the row's class for the property question,
+(* a discharge check owns the row's class for the property question,
    like the owner. *)
 let test_horizons_wrong_discharger () =
   let failures = failures_of_fixture "wrong-discharger.jdn" in
@@ -1992,7 +2043,7 @@ let test_horizons_discharged_field_is_a_token () =
         "neither true nor false" reason
   | Ok _ -> failf "prefix-discharged.jdn must not parse")
 
-(* RA-4: a discharge date is a calendar date. *)
+(* a discharge date is a calendar date. *)
 let test_horizons_calendar_date () =
   let failures = failures_of_fixture "bad-date.jdn" in
   Alcotest.(check bool) "a shape-valid, calendar-invalid date fails" true
@@ -2990,6 +3041,773 @@ let test_full_clean () =
             (id ^ " ran") (Some "pass") (status_of_check doc id))
         [ "QL004"; "QL007"; "QL010"; "QL011" ])
 
+(* The 0.34 drive, for the cells that pin a 0.34-only behaviour: the suite
+   runs under both quint versions, so the cell skips under 0.33. *)
+let suite_drive_034 () =
+  match Quint_parse.resolve ~quint:None with
+  | Error _ -> false
+  | Ok quint -> (
+      match Quint_parse.version ~quint ~timeout_s:120.0 with
+      | None -> false
+      | Some version -> (
+          match Run_checks.parse_version_pair version with
+          | Some (major, minor) -> major > 0 || (major = 0 && minor >= 34)
+          | None -> false))
+
+(* The QNT501 non-enumerable skip row: the observation drive emits the named
+   info row for an unbounded quantifier, the bounded declaration still runs,
+   and the row alone never fails the run, even under --fail-on=warn. *)
+let unbounded_receipt name =
+  "observation skipped: unbounded quantifier, QNT501, " ^ name
+
+let test_full_observation_unbounded_skip () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Warn }
+        { full_config with Lint.invariants = [ "bounded" ] }
+        (fixture_path "full_unbounded_quantifier")
+    with
+    | Error error ->
+        failf "full pipeline failed: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "skip row alone exits 0 under --fail-on=warn" 0
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "unboundedLaw" in
+        check_has_substring "the receipt is printed" receipt result.Lint.human;
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "one exact receipt row" 1 (List.length rows);
+        let row = List.hd rows in
+        Alcotest.(check bool) "the skip row is QL004 info" true
+          (row.Finding.check = Finding.QL004
+          && row.Finding.severity = Finding.Info);
+        let doc = Report.json result.Lint.report in
+        let summary = json_field "summary" doc in
+        (match json_field "info" summary with
+        | `Int n -> Alcotest.(check bool) "counted in summary.info" true (n >= 1)
+        | _ -> failf "summary.info is not an integer");
+        Alcotest.(check (option string)) "the bounded declaration still runs"
+          (Some "pass") (status_of_check doc "QL004")
+
+(* A supplied invariant whose quantifier is unbounded takes the same named
+   skip row at QL010 and QL011; the row stays info and the run exits 0 under
+   --fail-on=warn. *)
+let test_full_invariant_unbounded_skip () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Warn }
+        { full_config with Lint.invariants = [ "unboundedLaw" ] }
+        (fixture_path "full_unbounded_quantifier")
+    with
+    | Error error ->
+        failf "full pipeline failed: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "supplied unbounded invariant exits 0" 0
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "unboundedLaw" in
+        check_has_substring "the receipt is printed" receipt result.Lint.human;
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL004, QL010 and QL011 carry the skip row" 3
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info);
+            Alcotest.(check bool) "one of the driven checks" true
+              (f.Finding.check = Finding.QL004
+              || f.Finding.check = Finding.QL010
+              || f.Finding.check = Finding.QL011))
+          rows
+
+(* Per-observation skip, not per-run: the unbounded observation records its
+   skip row while an observation that enumerates fine still fails QL004. *)
+let test_full_observation_violated_skip () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full "full_observation_violated" (fun result ->
+        Alcotest.(check int) "the violated observation exits 1" 1
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "unboundedLaw" in
+        check_has_substring "the skip row is printed" receipt result.Lint.human;
+        Alcotest.(check int) "the skip row is present" 1
+          (List.length
+             (List.filter
+                (fun (f : Finding.finding) -> f.Finding.message = receipt)
+                (findings_of result)));
+        Alcotest.(check bool) "the bounded violation is still a QL004 fail"
+          true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL004
+               && f.Finding.severity = Finding.Fail
+               && has_substring f.Finding.message "deeplyTicked")
+             (findings_of result)))
+
+(* A different observation error class still fails the run: a runtime error
+   in an observation is analysis-incomplete (exit 2), never a skip row. *)
+let test_full_observation_error_not_skip () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "full_observation_error")
+    with
+    | Ok _ -> failf "a non-QNT501 observation error must fail the run"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the error class is named" "QNT503" text;
+        Alcotest.(check bool) "no skip row for a runtime error" false
+          (has_substring text "observation skipped")
+
+(* The skip row is tied to the declaration the refusal names: a bounded
+   observation whose drive quint refuses because of an unbounded SIBLING's
+   auto-check is every other observation failure. The run reports the
+   refusal and no receipt claims the bounded declaration was skipped. *)
+let test_full_observation_skip_tied_to_declaration () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "co_observation_mixed")
+    with
+    | Ok _ -> failf "a refused bounded drive must fail the run"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the bounded drive's refusal is named"
+          "the observation run for `bounded` did not execute" text;
+        Alcotest.(check bool) "no skip row for the bounded observation" false
+          (has_substring text
+             "observation skipped: unbounded quantifier, QNT501, bounded");
+        Alcotest.(check bool) "no skip row survives the failed run" false
+          (has_substring text "observation skipped")
+
+(* The init-layer skip row: a declared observation with an unbounded quantifier
+   makes quint's init auto-check refuse with QNT501. The auditor emits the
+   exact init receipt, marks action coverage with the same named-skip
+   treatment, proceeds to its own drives and exits 0 when the rest is clean. *)
+let init_observation_receipt name =
+  "init observation auto-check skipped: unbounded quantifier, QNT501, " ^ name
+
+let action_coverage_receipt name =
+  "action coverage skipped: unbounded quantifier, QNT501, " ^ name
+
+let test_full_declared_observation_init_skip () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "declared_observation_unbounded")
+    with
+    | Error error ->
+        failf "full pipeline failed: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let findings = findings_of result in
+        Alcotest.(check int) "no fail finding: the rest is clean" 0
+          (count_severity Finding.Fail findings);
+        Alcotest.(check int) "the run exits 0 under the default threshold" 0
+          result.Lint.report.Report.exit_code;
+        let receipt = init_observation_receipt "unbounded" in
+        check_has_substring "the init receipt is printed" receipt
+          result.Lint.human;
+        let receipt_rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            findings
+        in
+        Alcotest.(check int) "the init receipt is on QL007 and QL010" 2
+          (List.length receipt_rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "the init skip row is info" true
+              (f.Finding.severity = Finding.Info);
+            Alcotest.(check bool) "the init skip row is QL007 or QL010" true
+              (f.Finding.check = Finding.QL007
+              || f.Finding.check = Finding.QL010))
+          receipt_rows;
+        Alcotest.(check bool) "QL007 carries the init receipt" true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL007 && f.Finding.message = receipt)
+             receipt_rows);
+        let coverage_receipt = action_coverage_receipt "unbounded" in
+        check_has_substring "the coverage receipt is printed" coverage_receipt
+          result.Lint.human;
+        Alcotest.(check bool) "action coverage carries the named skip" true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL004
+               && f.Finding.severity = Finding.Info
+               && f.Finding.message = coverage_receipt)
+             findings);
+        let observation_receipt = unbounded_receipt "unbounded" in
+        Alcotest.(check bool) "the observation drive skip row is present" true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.message = observation_receipt)
+             findings);
+        let doc = Report.json result.Lint.report in
+        let summary = json_field "summary" doc in
+        (match json_field "info" summary with
+        | `Int n ->
+            Alcotest.(check bool) "the skip rows are counted in summary.info"
+              true
+              (n >= List.length receipt_rows + 2)
+        | _ -> failf "summary.info is not an integer");
+        Alcotest.(check bool) "no QL007 init raises an error finding" false
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL007
+               && f.Finding.severity = Finding.Fail
+               && has_substring f.Finding.message "raises an error")
+             findings)
+
+(* Every other init failure keeps its teeth: a false init still fails QL007
+   with exit 1 and no init skip row. *)
+let test_full_init_failure_no_skip () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    with_full ~invariants:[ "inRange" ] "full_init_false" (fun result ->
+        Alcotest.(check int) "false init still exits 1" 1
+          result.Lint.report.Report.exit_code;
+        let findings = findings_of result in
+        Alcotest.(check bool) "QL007 still fails" true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL007
+               && f.Finding.severity = Finding.Fail)
+             findings);
+        Alcotest.(check bool) "no init skip row on a false init" false
+          (List.exists
+             (fun (f : Finding.finding) ->
+               has_substring f.Finding.message
+                 "init observation auto-check skipped")
+             findings))
+
+(* The cross-file tie: a refusal's line number binds only within
+   the file the refusal cites. A bounded local declaration whose own line
+   matches an imported unbounded observation's refusal line takes no skip
+   row; the drive keeps the run's failure. *)
+let test_full_crossfile_no_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "crossfile_tie_entry")
+    with
+    | Ok _ -> failf "the cross-file refusal must not emit a skip row"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the refusal is named"
+          "the observation run for `candidate` did not execute" text;
+        Alcotest.(check bool) "no skip row across the file boundary" false
+          (has_substring text "QNT501, candidate")
+
+(* The supplied-invariant cross-file variant: the same cross-file refusal
+   driven through --invariant keeps the run's failure on every run-driving
+   check and names no skip row for the local val. *)
+let test_full_crossfile_invariant_no_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "law" ] }
+        (fixture_path "crossfile_tie_invariant_entry")
+    with
+    | Ok _ -> failf "the cross-file refusal must not emit a skip row"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the refusal is named" "`law` did not execute" text;
+        Alcotest.(check bool) "no skip row across the file boundary" false
+          (has_substring text "QNT501, law")
+
+(* Per-observation accounting: two unbounded observations in one
+   module each take their own named skip row, and the run's exit reflects
+   the auditor's own verdicts - rc 0 when the rest is clean. *)
+let test_full_two_unbounded_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "two_unbounded_observations")
+    with
+    | Error error ->
+        failf "the two-unbounded module must drive to its own rows: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "two unbounded observations exit 0" 0
+          result.Lint.report.Report.exit_code;
+        check_has_substring "the receipt is printed"
+          (unbounded_receipt "obs") result.Lint.human;
+        check_has_substring "the second receipt is printed"
+          (unbounded_receipt "obsLaw") result.Lint.human;
+        let findings = findings_of result in
+        List.iter
+          (fun name ->
+            let rows =
+              List.filter
+                (fun (f : Finding.finding) ->
+                  f.Finding.message = unbounded_receipt name)
+                findings
+            in
+            Alcotest.(check int) ("one exact receipt row for " ^ name) 1
+              (List.length rows);
+            List.iter
+              (fun (f : Finding.finding) ->
+                Alcotest.(check bool) "info severity" true
+                  (f.Finding.severity = Finding.Info);
+                Alcotest.(check bool) "the QL004 drive carries the row" true
+                  (f.Finding.check = Finding.QL004))
+              rows)
+          [ "obs"; "obsLaw" ];
+        Alcotest.(check bool) "no run failure for the second drive" false
+          (List.exists
+             (fun (f : Finding.finding) ->
+               has_substring f.Finding.message "did not execute")
+             findings)
+
+(* Provenance: a supplied invariant declared in an imported module
+   composes an unbounded law from its own module. The skip accounting
+   follows the declaration's provenance, not the import path: the drive
+   takes the named skip row regardless of the helper in between. *)
+let test_full_helper_routed_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "helper_routed_entry")
+    with
+    | Error error ->
+        failf "the routed supplied invariant must take its skip row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let findings = findings_of result in
+        let receipt = unbounded_receipt "supplied" in
+        check_has_substring "the receipt is printed" receipt
+          result.Lint.human;
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            findings
+        in
+        Alcotest.(check int) "the skip row prints on QL010 and QL011" 2
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info);
+            Alcotest.(check bool) "a supplied-invariant drive carries the row"
+              true
+              (f.Finding.check = Finding.QL010 || f.Finding.check = Finding.QL011))
+          rows
+
+(* The skip row a drive earns is tied to the refusal's location, line and
+   column, inside the declaration's own span. Two declarations sharing one
+   source line do not share a span: the bounded declaration takes no row;
+   the failure reports as any other refused drive. *)
+let assert_no_receipt label name text findings =
+  let receipt = unbounded_receipt name in
+  let init_receipt = init_observation_receipt name in
+  let named f =
+    has_substring f.Finding.message receipt
+    || has_substring f.Finding.message init_receipt
+  in
+  Alcotest.(check bool) (label ^ ": no bounded receipt in findings") false
+    (List.exists named findings);
+  Alcotest.(check bool) (label ^ ": no bounded receipt in the text") false
+    (has_substring text receipt || has_substring text init_receipt)
+
+let test_full_sameline_no_false_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "sameline_observation")
+    with
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the bounded refusal is named" "bounded" text;
+        assert_no_receipt "sameline" "bounded" text []
+    | Ok result ->
+        Alcotest.(check bool) "the bounded declaration takes no false row" false
+          (List.exists
+             (fun (f : Finding.finding) ->
+               has_substring f.Finding.message
+                 (unbounded_receipt "bounded")
+               || has_substring f.Finding.message
+                    (init_observation_receipt "bounded"))
+             (findings_of result));
+        Alcotest.(check bool) "the refusal is not a silent success" true
+          (result.Lint.report.Report.exit_code <> 0)
+
+(* The same line with the unbounded observation first: the bounded sibling's
+   drive is refused by the sibling's quantifier and keeps the run's failure;
+   the unbounded declaration's own span contains the refusal. *)
+let test_full_sameline_order_no_false_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "sameline_order_observation")
+    with
+    | Ok _ -> failf "the refused bounded drive must fail the run"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the bounded refusal is named"
+          "the observation run for `bounded` did not execute" text;
+        assert_no_receipt "sameline_order" "bounded" text []
+
+(* The init auto-check tie reads the refusal's location: the bounded
+   observation sharing the line is not a witness candidate and its span does
+   not contain the refusal, so it takes no row. The unbounded declaration's
+   span does contain the refusal, so its init skip row lands and the run
+   proceeds. *)
+let test_full_sameline_init_no_false_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "sameline_init_observation")
+    with
+    | Error error ->
+        failf "the unbounded init tie must take its skip row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        assert_no_receipt "sameline_init" "bounded" result.Lint.human
+          (findings_of result);
+        Alcotest.(check bool) "the unbounded declaration takes its row" true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.message = init_observation_receipt "unbounded")
+             (findings_of result))
+
+(* The span-interior tie accepts a refusal on the body's end line. *)
+let test_full_span_edge_boundary_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "law" ] }
+        (fixture_path "span_end_boundary")
+    with
+    | Error error ->
+        failf "the end-line boundary must take its row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "law" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL004, QL010 and QL011 carry the row" 3
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info))
+          rows
+
+(* The span-interior tie accepts a refusal at the body's start position. *)
+let test_full_span_start_boundary_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "lawStart" ] }
+        (fixture_path "span_start_boundary")
+    with
+    | Error error ->
+        failf "the start-position boundary must take its row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "lawStart" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL010 and QL011 carry the row" 2
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info))
+          rows
+
+(* The provenance walk is transitive through any number of import
+   hops. The supplied invariant lives in the middle module; the unbounded
+   law sits in the leaf. *)
+let test_full_twohop_provenance_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "twohop_entry")
+    with
+    | Error error ->
+        failf "the two-hop supplied invariant must take its rows: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "supplied" in
+        check_has_substring "the receipt is printed" receipt result.Lint.human;
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL010 and QL011 carry the row" 2
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info);
+            Alcotest.(check bool) "a supplied-invariant drive carries the row"
+              true
+              (f.Finding.check = Finding.QL010
+              || f.Finding.check = Finding.QL011))
+          rows
+
+(* The transitive walk follows a three-hop re-export chain. *)
+let test_full_threehop_provenance_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "threehop_entry")
+    with
+    | Error error ->
+        failf "the three-hop supplied invariant must take its rows: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL010 and QL011 carry the row" 2
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info))
+          rows
+
+(* A qualified reference in a supplied declaration resolves
+   through the declaring module's import binding. *)
+let test_full_qualified_reference_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "qualified_ref_entry")
+    with
+    | Error error ->
+        failf "the qualified reference must take its rows: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "supplied" in
+        check_has_substring "the receipt is printed" receipt result.Lint.human;
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL004, QL010 and QL011 carry the row" 3
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info);
+            Alcotest.(check bool) "a driven check carries the row" true
+              (f.Finding.check = Finding.QL004
+              || f.Finding.check = Finding.QL010
+              || f.Finding.check = Finding.QL011))
+          rows
+
+(* The unit-scope fallback resolves an entry-declared supplied
+   val's unqualified imported name. Dropping the fallback loses every row. *)
+let test_full_unit_scope_fallback_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "unit_scope_entry")
+    with
+    | Error error ->
+        failf "the unit-scope fallback must take its rows: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "supplied" in
+        check_has_substring "the receipt is printed" receipt result.Lint.human;
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL004, QL010 and QL011 carry the row" 3
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info);
+            Alcotest.(check bool) "a driven check carries the row" true
+              (f.Finding.check = Finding.QL004
+              || f.Finding.check = Finding.QL010
+              || f.Finding.check = Finding.QL011))
+          rows
+
+(* A helper-of-helper in the imported module keeps the supplied row. *)
+let test_full_helper_chain_provenance_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "helper_chain_entry")
+    with
+    | Error error ->
+        failf "the helper chain must take its rows: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL004, QL010 and QL011 carry the row" 3
+          (List.length rows)
+
+(* The path spelling of the entry does not change the skip-row decision:
+   relative, dot-slash, absolute, dot-dot and symlinked spellings all keep
+   the cross-file refusal's teeth. *)
+let check_spelling_no_false_row label spec_path =
+  match
+    Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+      spec_path
+  with
+  | Ok _ -> failf "%s: the cross-file refusal must fail the run" label
+  | Error error ->
+      let text = Analysis.describe ~quint_path:"quint" error in
+      check_has_substring (label ^ ": the refusal is named")
+        "the observation run for `candidate` did not execute" text;
+      Alcotest.(check bool) (label ^ ": no cross-file skip row") false
+        (has_substring text "QNT501, candidate")
+
+let test_full_path_spelling_no_false_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else begin
+    let specs = Filename.concat (Sys.getcwd ()) "fixtures/specs" in
+    check_spelling_no_false_row "relative"
+      "fixtures/specs/crossfile_tie_entry.qnt";
+    check_spelling_no_false_row "dot-slash"
+      "./fixtures/specs/crossfile_tie_entry.qnt";
+    check_spelling_no_false_row "absolute"
+      (Filename.concat specs "crossfile_tie_entry.qnt");
+    check_spelling_no_false_row "dot-dot"
+      "fixtures/specs/../specs/crossfile_tie_entry.qnt";
+    let link = Filename.temp_file "quint-audit-link-" ".dir" in
+    Sys.remove link;
+    Unix.symlink specs link;
+    let aliased = Filename.concat link "crossfile_tie_entry.qnt" in
+    check_spelling_no_false_row "symlink" aliased;
+    Sys.remove link
+  end
+
+(* Mixed observation layers: an imported unbounded observation beside a
+   bounded local one keeps the bounded failure; a local unbounded
+   observation takes its row while an imported bounded sibling takes none.
+   The obs/obsLaw pair in two_unbounded_observations pins the prefix-name edge. *)
+let test_full_mixed_import_layers () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "mixed_import_entry")
+    with
+    | Ok _ -> failf "the mixed bounded observation must keep the failure"
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the bounded refusal is named"
+          "the observation run for `bounded` did not execute" text;
+        assert_no_receipt "mix" "bounded" text [];
+        (match
+           Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+             (fixture_path "mixed_local_entry")
+         with
+        | Error error ->
+            failf "the local unbounded observation must take its row: %s"
+              (Analysis.describe ~quint_path:"quint" error)
+        | Ok result ->
+            let findings = findings_of result in
+            let has_msg name =
+              List.exists
+                (fun (f : Finding.finding) ->
+                  f.Finding.message = unbounded_receipt name)
+                findings
+            in
+            Alcotest.(check bool) "the unbounded observation has its row" true
+              (has_msg "unbEntry");
+            Alcotest.(check bool) "the imported bounded sibling has no row"
+              false
+              (has_msg "bLib"
+              || List.exists
+                   (fun (f : Finding.finding) ->
+                     has_substring f.Finding.message "QNT501, bLib")
+                   findings))
+
+(* Quantifier shapes: nested, multi-line and page-spanning interiors all
+   keep the declaration's skip row. *)
+let check_quantifier_shape name =
+  match
+    Lint.run_full { Lint.quint = None; threshold = `Fail }
+      { full_config with Lint.invariants = [ "law" ] }
+      (fixture_path name)
+  with
+  | Error error ->
+      failf "%s must take its row: %s" name
+        (Analysis.describe ~quint_path:"quint" error)
+  | Ok result ->
+      let receipt = unbounded_receipt "law" in
+      let rows =
+        List.filter
+          (fun (f : Finding.finding) -> f.Finding.message = receipt)
+          (findings_of result)
+      in
+      Alcotest.(check bool) (name ^ ": QL010 carries the row") true
+        (List.exists
+           (fun (f : Finding.finding) -> f.Finding.check = Finding.QL010)
+           rows);
+      Alcotest.(check bool) (name ^ ": QL011 carries the row") true
+        (List.exists
+           (fun (f : Finding.finding) -> f.Finding.check = Finding.QL011)
+           rows)
+
+let test_full_quantifier_shape_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    List.iter check_quantifier_shape
+      [ "quantifier_nested"; "quantifier_multiline";
+        "quantifier_pages" ]
+
 let test_full_violation () =
   with_full ~invariants:[ "small" ] "full_violation" (fun result ->
       Alcotest.(check int) "violation full exit 1" 1
@@ -3181,19 +3999,6 @@ let test_full_witness_invariant_roles () =
                && has_substring f.Finding.message "advance")
              result.Lint.report.Report.findings))
   end
-
-(* The 0.34 drive, for the cells that pin a 0.34-only behaviour: the suite
-   runs under both quint versions, so the cell skips under 0.33. *)
-let suite_drive_034 () =
-  match Quint_parse.resolve ~quint:None with
-  | Error _ -> false
-  | Ok quint -> (
-      match Quint_parse.version ~quint ~timeout_s:120.0 with
-      | None -> false
-      | Some version -> (
-          match Run_checks.parse_version_pair version with
-          | Some (major, minor) -> major > 0 || (major = 0 && minor >= 34)
-          | None -> false))
 
 (* the 0.34 auto-check attribution is unconditional on witness
    candidates. A false declared invariant in a module with no candidate is a
@@ -4904,7 +5709,7 @@ let test_full_supplied_nowhere_still_usage_error () =
    on both pins) - and no module in the file has an `init` action, so the
    supplied name is the contracted usage error naming the module that cannot
    host the run and the reason. Before the fix the audit read the val as
-   hostable, attempted the drive, and reported a QL007 row against the val
+   hostable, attempted the drive and reported a QL007 row against the val
    declaration. The exit-code convention is unchanged: this stays a usage
    error under exit 2. *)
 let test_full_supplied_entry_val_init () =
@@ -5169,6 +5974,104 @@ let test_full_false_init_detail () =
     Alcotest.(check bool) "no error attribution from the unrelated note" false
       (has_substring noted "raises an error")
 
+(* A wrapper that rewrites one output line so the init error shape no longer
+   matches: the declared-observation matcher must fail closed (no skip row,
+   the failure reports as before). *)
+let doctored_init_wrapper name marker replacement =
+  quint_wrapper name
+    (Printf.sprintf
+       {|
+out="${TMPDIR:-/tmp}/quint-doctor-$$.out"
+err="${TMPDIR:-/tmp}/quint-doctor-$$.err"
+"$real" "$@" >"$out" 2>"$err"
+rc=$?
+/bin/cat "$out"
+while IFS= read -r line; do
+  case "$line" in
+    *"%s"*) printf '%%s\n' "%s" ;;
+    *) printf '%%s\n' "$line" ;;
+  esac
+done < "$err" >&2
+/bin/rm -f "$out" "$err"
+exit $rc
+|}
+       marker replacement)
+
+(* The format-drift guard: the init-layer tie reads the refusal location
+   inside a unit observation span. A doctored refusal that carries no location
+   inside a declared observation span emits no skip row and still fails the
+   run; a doctored excerpt line changes nothing, because the excerpt text is
+   not read. *)
+let test_full_init_skip_format_drift_fail_closed () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    let run_doctored marker replacement =
+      let wrapper =
+        doctored_init_wrapper "quint-doctor-init" marker replacement
+      in
+      with_wrapper "declared_observation_unbounded" wrapper (fun result ->
+          Ok result)
+    in
+    let expect_no_skip label marker replacement =
+      match run_doctored marker replacement with
+      | Error reason -> failf "%s: unexpected analysis error: %s" label reason
+      | Ok result ->
+          Alcotest.(check int) (label ^ ": exits 1") 1
+            result.Lint.report.Report.exit_code;
+          let findings = findings_of result in
+          Alcotest.(check bool) (label ^ ": no init skip row") false
+            (List.exists
+               (fun (f : Finding.finding) ->
+                 has_substring f.Finding.message
+                   "init observation auto-check skipped")
+               findings);
+          Alcotest.(check bool) (label ^ ": the init failure still reports")
+            true
+            (List.exists
+               (fun (f : Finding.finding) ->
+                 f.Finding.check = Finding.QL007
+                 && f.Finding.severity = Finding.Fail
+                 && has_substring f.Finding.message "init raises an error")
+               findings)
+    in
+    let expect_skip label marker replacement =
+      match run_doctored marker replacement with
+      | Error reason -> failf "%s: unexpected analysis error: %s" label reason
+      | Ok result ->
+          Alcotest.(check int) (label ^ ": exits 0") 0
+            result.Lint.report.Report.exit_code;
+          Alcotest.(check bool) (label ^ ": the init skip row lands") true
+            (List.exists
+               (fun (f : Finding.finding) ->
+                 has_substring f.Finding.message
+                   "init observation auto-check skipped")
+               (findings_of result))
+    in
+    (match
+       Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+         (fixture_path "declared_observation_unbounded")
+     with
+    | Error error ->
+        failf "control run failed: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check bool)
+          "control: the current init error shape emits the skip row" true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               has_substring f.Finding.message
+                 "init observation auto-check skipped")
+             (findings_of result)));
+    expect_no_skip "a different QNT code" "QNT501"
+      " Error [QNT503]: Division by zero";
+    expect_no_skip "a location outside every observation span fails closed"
+      "  at " "  at /tmp/elsewhere.qnt:1:1";
+    expect_no_skip "a malformed location line fails closed" "  at "
+      "  at not-a-location";
+    expect_skip "a doctored excerpt line does not break the location tie"
+      "observation unbounded"
+      "  7:   val ghost = and { Nat.forall(n => x + n >= x) }"
+
 (* ---------- spec-cell and README sync ---------- *)
 
 let find_sub haystack needle =
@@ -5291,9 +6194,610 @@ let read_map path =
         | _ -> failf "malformed map row: %s" line)
     (source_lines path)
 
-(* The map is data, checked against both authorities: the .qnt files for the
-   invariant set, the registered suite for the cell names. A row that drifts
-   fails here and names the row. *)
+(* The span-interior tie at the drive layer. The supplied val composes
+   a multi-line law whose sibling shares the law's end line, the line the
+   quantifier sits on. The tie reads line and column, so exactly one closure
+   span contains the refusal and the row survives; a line-only tie would see
+   two closure spans on that line and fail the row closed. *)
+let test_full_interior_line_supplied_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "interior_line_tie")
+    with
+    | Error error ->
+        failf "the interior-line supplied row must survive: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL010 and QL011 carry the row" 2
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info))
+          rows
+
+(* The cross-file position check. The lib's unbounded law refuses
+   the supplied drive; its quantifier's line and column coincide with the
+   entry's supplied val span, and a second referenced val sits two lines
+   down. The location binds only within the refusal's file, so the
+   cross-file spans stay out of the match and the row survives; a
+   file-blind or start-blind tie would double-match and fail the row
+   closed. *)
+let test_full_crossfile_position_no_double_match () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "crossfile_position")
+    with
+    | Error error ->
+        failf "the cross-file supplied row must survive: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.message = receipt
+              && (f.Finding.check = Finding.QL010
+                  || f.Finding.check = Finding.QL011))
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL010 and QL011 carry the row" 2
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info))
+          rows
+
+(* The supplied invariant lives in an imported module, and the
+   entry declares a bounded name that shadows the leaf's imported unbounded
+   law. The imported declaration's provenance resolves through its own import
+   before the unit scope, so the refusal ties to the leaf and the supplied
+   skip row survives on QL010 and QL011. *)
+let test_full_shadow_own_decl_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "shadow_own_entry")
+    with
+    | Error error ->
+        failf "the shadowed supplied row must survive: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the shadowed supplied run exits 1" 1
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.message = receipt
+              && (f.Finding.check = Finding.QL010
+                  || f.Finding.check = Finding.QL011))
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL010 and QL011 carry the row" 2
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info))
+          rows
+
+let test_full_shadow_sibling_import_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "shadow_sib_entry")
+    with
+    | Error error ->
+        failf "the sibling-shadowed supplied row must survive: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the sibling-shadowed supplied run exits 1" 1
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.message = receipt
+              && (f.Finding.check = Finding.QL010
+                  || f.Finding.check = Finding.QL011))
+            (findings_of result)
+        in
+        Alcotest.(check int) "QL010 and QL011 carry the row" 2
+          (List.length rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "info severity" true
+              (f.Finding.severity = Finding.Info))
+          rows
+
+(* The Int unbounded quantifier. The per-observation accounting
+   reads Nat and Int alike, so a second unbounded observation whose own body
+   carries the Int quantifier takes its own named skip row through the
+   accounting fallback, even though the first observation's Nat refusal
+   refuses every drive. *)
+let test_full_int_second_unbounded_skip_rows () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "int_second_unbounded")
+    with
+    | Error error ->
+        failf "the Int unbounded observation must take its skip row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the Int-unbounded run exits 0" 0
+          result.Lint.report.Report.exit_code;
+        check_has_substring "the receipt is printed"
+          (unbounded_receipt "obs") result.Lint.human;
+        check_has_substring "the Int receipt is printed"
+          (unbounded_receipt "obsLaw") result.Lint.human;
+        let findings = findings_of result in
+        List.iter
+          (fun name ->
+           let rows =
+             List.filter
+               (fun (f : Finding.finding) ->
+                 f.Finding.message = unbounded_receipt name)
+               findings
+           in
+           Alcotest.(check int) ("one exact receipt row for " ^ name) 1
+             (List.length rows);
+           List.iter
+             (fun (f : Finding.finding) ->
+               Alcotest.(check bool) "info severity" true
+                 (f.Finding.severity = Finding.Info))
+             rows)
+          [ "obs"; "obsLaw" ]
+
+(* The init-layer tie is shape-independent. The declared
+   observation is the one unit observation span that contains the refusal
+   location, never the excerpt line that quotes the header. Each shape takes
+   its named init skip row and proceeds to the drives. *)
+let check_init_skip_shape label fixture name =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path fixture)
+    with
+    | Error error ->
+        failf "%s: the init skip row must survive: %s" label
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) (label ^ ": the run exits 0") 0
+          result.Lint.report.Report.exit_code;
+        let findings = findings_of result in
+        let receipt = init_observation_receipt name in
+        let init_rows =
+          List.filter
+            (fun (f : Finding.finding) -> f.Finding.message = receipt)
+            findings
+        in
+        Alcotest.(check int)
+          (label ^ ": the init receipt is on QL007 and QL010") 2
+          (List.length init_rows);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) (label ^ ": the init skip row is info") true
+              (f.Finding.severity = Finding.Info))
+          init_rows;
+        Alcotest.(check bool) (label ^ ": QL007 carries the init receipt") true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL007 && f.Finding.message = receipt)
+             init_rows);
+        Alcotest.(check bool)
+          (label ^ ": the observation row is on QL004") true
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.check = Finding.QL004
+               && f.Finding.severity = Finding.Info
+               && f.Finding.message = unbounded_receipt name)
+             findings)
+
+let test_full_init_multiline_observation_skip () =
+  check_init_skip_shape "init multiline" "init_multiline_observation" "slow"
+
+let test_full_init_annotated_observation_skip () =
+  check_init_skip_shape "init annotated" "init_annotated_observation" "typed"
+
+let test_full_init_shared_line_observation_skip () =
+  check_init_skip_shape "init shared line" "init_shared_line_observation" "slow"
+
+(* The imported multi-line observation: the refusal cites the imported
+   declaration's quantifier line in the same file. The unit observation span
+   ties it to `slow`, so the entry module takes its init skip receipt. The
+   library module has no init action and keeps its own QL007 failure. *)
+let test_full_init_imported_multiline_skip () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "init_imported_multiline")
+    with
+    | Error error ->
+        failf "the imported observation init skip must survive: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        let findings = findings_of result in
+        let receipt = init_observation_receipt "slow" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.message = receipt
+              && (f.Finding.check = Finding.QL007
+                  || f.Finding.check = Finding.QL010))
+            findings
+        in
+        Alcotest.(check bool)
+          "the entry module's init receipt is on QL007 and QL010" true
+          (List.length rows = 2);
+        List.iter
+          (fun (f : Finding.finding) ->
+            Alcotest.(check bool) "the init skip row is info" true
+              (f.Finding.severity = Finding.Info))
+          rows
+
+(* The accounting scan follows the declaration's provenance. The
+   second observation's infinite domain arrives through a pure val alias (or
+   a parameterised pure def), so both unbounded observations take their own
+   named skip row. *)
+let check_two_observation_accounting label fixture names =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path fixture)
+    with
+    | Error error ->
+        failf "%s: both observations must take their skip row: %s" label
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) (label ^ ": the run exits 0") 0
+          result.Lint.report.Report.exit_code;
+        let findings = findings_of result in
+        List.iter
+          (fun name ->
+            let rows =
+              List.filter
+                (fun (f : Finding.finding) ->
+                  f.Finding.check = Finding.QL004
+                  && f.Finding.message = unbounded_receipt name)
+                findings
+            in
+            Alcotest.(check int)
+              (label ^ ": one exact receipt row for " ^ name) 1
+              (List.length rows);
+            List.iter
+              (fun (f : Finding.finding) ->
+                Alcotest.(check bool) (label ^ ": info severity") true
+                  (f.Finding.severity = Finding.Info))
+              rows)
+          names
+
+let test_full_alias_domain_second_unbounded_skip_rows () =
+  check_two_observation_accounting "alias domain" "obs_alias_second"
+    [ "obs"; "obsLaw" ]
+
+let test_full_param_domain_second_unbounded_skip_rows () =
+  check_two_observation_accounting "parameterised domain" "obs_param_second"
+    [ "obs"; "obsDef" ]
+
+(* The two-span tie. The multi-line law's leaked end
+   column extends into the cap extent, so the QNT501 refusal location lies
+   inside two candidate spans. The count law (exactly one span) fails closed:
+   no skip row and the run keeps its failure. This cell pins the tie-count
+   branch and kills the `= 1` to `>= 1` mutant. *)
+(* The computed-span basis re-derivation: the prior val's leaked
+   extent no longer counts, so the supplied tie sees exactly one span (cap)
+   and awards the row. The fail-closed ambiguity law stays in the code for
+   real overlaps; no sibling construction produces one. *)
+let test_full_overlap_supplied_row_survives_leak () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "overlap_two_span")
+    with
+    | Error error ->
+        failf "the supplied drive must award its row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the run exits 0" 0
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.severity = Finding.Info
+              && f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "one exact QL010 receipt row for supplied" 1
+          (List.length rows)
+
+let test_full_overlap_accounting_row_survives_leak () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "overlap_vals_two_span")
+    with
+    | Error error ->
+        failf "the accounting tie must award its row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the run exits 0" 0
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL004
+              && f.Finding.severity = Finding.Info
+              && f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "one exact QL004 receipt row for supplied" 1
+          (List.length rows);
+        Alcotest.(check bool)
+          "the ambiguity is not stated at a single real span" false
+          (has_substring result.Lint.human "two candidate spans")
+
+(* The computed-span basis: a witness val declared before an
+   unbounded observation takes no skip row through its leaked extent. The
+   drive is refused by the observation's own quantifier, the val's real span
+   does not contain the refusal location, the scan finds the val bounded, and
+   the run keeps its failure. *)
+let test_full_leak_extent_takes_no_skip_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "init_leak_extent_val")
+    with
+    | Ok result ->
+        failf
+          "the leaked-extent certification must fail closed: exit=%d human=%s"
+          result.Lint.report.Report.exit_code result.Lint.human
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the vetoed witness drive is named" "pad" text;
+        check_has_substring "the refusal is the QNT501 non-enumerable one"
+          "QNT501" text;
+        check_has_substring
+          "the run keeps its failure (the refused-by-another clause)"
+          "did not execute" text;
+        Alcotest.(check bool)
+          "the leaked extent certifies no skip row" false
+          (has_substring text (unbounded_receipt "pad"))
+
+(* The control for the computed-span basis: the same witness val declared
+   after the unbounded observation, so no span arithmetic is involved at all.
+   The veto keeps the failure. This cell also pins the zero-span branch of
+   the tie-count law against the counts-at-least-one mutant. *)
+let test_full_val_after_veto_keeps_failure () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "val_after_veto")
+    with
+    | Ok result ->
+        failf "the vetoed witness drive must keep the failure: exit=%d human=%s"
+          result.Lint.report.Report.exit_code result.Lint.human
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the vetoed witness drive is named" "pad" text;
+        check_has_substring "the refusal is the QNT501 non-enumerable one"
+          "QNT501" text
+
+(* A bounded observation neighbour declared before the unbounded one: its
+   drive is vetoed by the unbounded observation's auto-check and the run
+   keeps its failure. *)
+let test_full_bounded_obs_neighbour_veto () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "init_bounded_neighbour")
+    with
+    | Ok result ->
+        failf "the bounded neighbour's drive must keep the failure: exit=%d" result.Lint.report.Report.exit_code
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the vetoed neighbour drive is named" "quick" text;
+        check_has_substring "the refusal is the QNT501 non-enumerable one"
+          "QNT501" text
+
+(* The tie-count law awards at exactly one closure span even when a
+   geo-overlapping neighbour stands outside the closure: supplied composes
+   cap only, so the prior val's span never enters the count. *)
+let test_full_tie_resolves_at_one_span () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "tie_resolves_one_span")
+    with
+    | Error error ->
+        failf "the resolved tie must award its rows: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the run exits 0" 0
+          result.Lint.report.Report.exit_code;
+        let findings = findings_of result in
+        List.iter
+          (fun name ->
+            let rows =
+              List.filter
+                (fun (f : Finding.finding) ->
+                  f.Finding.check = Finding.QL004
+                  && f.Finding.message = unbounded_receipt name)
+                findings
+            in
+            Alcotest.(check int)
+              (name ^ ": one exact receipt row") 1 (List.length rows))
+          [ "cap"; "supplied" ];
+        Alcotest.(check bool)
+          "the outside neighbour takes no row" false
+          (List.exists
+             (fun (f : Finding.finding) ->
+               f.Finding.message = unbounded_receipt "law")
+             findings);
+        Alcotest.(check bool)
+          "the ambiguity is not stated at a single real span" false
+          (has_substring result.Lint.human "two candidate spans")
+
+(* The maximal leak geometry (the prior val's leaked end column lands
+   strictly inside the cap extent, not at its boundary): on the computed-span
+   basis the leak counts for nothing and the tie awards at exactly one real
+   span. *)
+let test_full_overlap_max_awards_on_computed_spans () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail }
+        { full_config with Lint.invariants = [ "supplied" ] }
+        (fixture_path "overlap_max_two_span")
+    with
+    | Error error ->
+        failf "the maximal-leak supplied drive must award its row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the run exits 0" 0
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "supplied" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL010
+              && f.Finding.severity = Finding.Info
+              && f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int) "one exact QL010 receipt row for supplied" 1
+          (List.length rows)
+
+(* The env-bound chain of the unbounded-quantifier scan terminates: a call
+   whose argument name matches a callee parameter is a bounded call through
+   the module val, the scan reports not-unbounded, and the vetoed drive keeps
+   its failure. Before the cycle guard the scan looped forever. *)
+let test_full_env_cycle_scan_terminates () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "param_shadow_bounded_val")
+    with
+    | Ok result ->
+        failf "the shadowed-parameter drive must keep the failure: exit=%d" result.Lint.report.Report.exit_code
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the vetoed drive is named" "obsBnd" text;
+        check_has_substring "the refusal is the QNT501 non-enumerable one"
+          "QNT501" text
+
+ (* A genuine unbounded observation reached through two mutually-named
+   swapped parameters keeps its accounting row: the env chain resolves per
+   path, so the swap resolves to its real declaration. *)
+ let test_full_swapped_param_accounting_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "accounting_swap_chain")
+    with
+    | Error error ->
+        failf "the swapped-parameter accounting drive must award its row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the run exits 0" 0
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "obsSwap" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL004
+              && f.Finding.severity = Finding.Info
+              && f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int)
+          "one exact QL004 receipt row for obsSwap" 1 (List.length rows)
+
+ (* The no-swap control: the same helper called with concrete arguments and
+   no swap keeps its accounting row. *)
+ let test_full_noswap_accounting_control () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "accounting_noswap_control")
+    with
+    | Error error ->
+        failf "the no-swap accounting control must award its row: %s"
+          (Analysis.describe ~quint_path:"quint" error)
+    | Ok result ->
+        Alcotest.(check int) "the run exits 0" 0
+          result.Lint.report.Report.exit_code;
+        let receipt = unbounded_receipt "obsSwap" in
+        let rows =
+          List.filter
+            (fun (f : Finding.finding) ->
+              f.Finding.check = Finding.QL004
+              && f.Finding.severity = Finding.Info
+              && f.Finding.message = receipt)
+            (findings_of result)
+        in
+        Alcotest.(check int)
+          "one exact QL004 receipt row for obsSwap" 1 (List.length rows)
+
+ (* A true parameter cycle with no alternative resolution terminates and
+   drops the accounting row: the abort drops the path, not the lookup. *)
+ let test_full_true_cycle_drops_accounting_row () =
+  if not (quint_available ()) || not (suite_drive_034 ()) then Alcotest.skip ()
+  else
+    match
+      Lint.run_full { Lint.quint = None; threshold = `Fail } full_config
+        (fixture_path "accounting_true_cycle")
+    with
+    | Ok result ->
+        failf "the true-cycle drive must keep the failure: exit=%d"
+          result.Lint.report.Report.exit_code
+    | Error error ->
+        let text = Analysis.describe ~quint_path:"quint" error in
+        check_has_substring "the vetoed cycle drive is named" "obsCycle" text;
+        check_has_substring "the refusal is the QNT501 non-enumerable one"
+          "QNT501" text;
+        Alcotest.(check bool)
+          "the true cycle awards no accounting row" false
+          (has_substring text (unbounded_receipt "obsCycle"))
+
+(* The sync map is data, checked against both authorities: the .qnt files
+   for the invariant set, the registered suite for the cell names. A row
+   that drifts fails here and names the row. *)
 let test_spec_cell_map_mirror () =
   let map = read_map spec_cell_map_path in
   let cells = suite_cell_names test_source_path in
@@ -5372,7 +6876,7 @@ let contract_causes =
     "internal error";
   ]
 
-(* README versus implementation: catalogue ids, the exit contract, and the
+(* README versus implementation: catalogue ids, the exit contract and the
    option set. Failures name the artefact and the line. *)
 let test_readme_sync () =
   let readme = readme_path in
@@ -5500,11 +7004,1414 @@ let test_spec_i_contract () =
   test_spec_i_source_map_contract ();
   test_spec_i_decl_kind_report_contract ()
 
+(* ---------- surface-enumeration generator ---------- *)
+
+let sf_tab = String.make 1 '\t'
+let sf_join cols = String.concat sf_tab cols
+
+let sf_find_sub_from text needle start =
+  let n = String.length text and m = String.length needle in
+  let rec go i =
+    if i + m > n then None
+    else if String.sub text i m = needle then Some i
+    else go (i + 1)
+  in
+  if m = 0 then Some start else go (max 0 start)
+
+let sf_find_sub text needle = sf_find_sub_from text needle 0
+
+let sf_find_all text needle =
+  let n = String.length text and m = String.length needle in
+  let rec go i acc =
+    if i + m > n then List.rev acc
+    else if String.sub text i m = needle then go (i + m) (i :: acc)
+    else go (i + 1) acc
+  in
+  if m = 0 then [] else go 0 []
+
+type sf_literal = { sf_start : int; sf_end : int; sf_raw : string }
+
+let sf_string_literals text =
+  let n = String.length text in
+  let lits = ref [] in
+  let rec scan i comment_depth =
+    if i >= n then ()
+    else if comment_depth > 0 then
+      if i + 1 < n && text.[i] = '(' && text.[i + 1] = '*' then
+        scan (i + 2) (comment_depth + 1)
+      else if i + 1 < n && text.[i] = '*' && text.[i + 1] = ')' then
+        scan (i + 2) (comment_depth - 1)
+      else scan (i + 1) comment_depth
+    else if i + 1 < n && text.[i] = '(' && text.[i + 1] = '*' then
+      scan (i + 2) 1
+    else if text.[i] = '"' then begin
+      let j = ref (i + 1) in
+      while !j < n && text.[!j] <> '"' do
+        if text.[!j] = '\\' && !j + 1 < n then j := !j + 2 else incr j
+      done;
+      let stop = min !j n in
+      let raw = String.sub text (i + 1) (stop - i - 1) in
+      lits := { sf_start = i; sf_end = min (stop + 1) n; sf_raw = raw } :: !lits;
+      scan (stop + 1) 0
+    end
+    else if text.[i] = '\'' then
+      if i + 2 < n && text.[i + 1] <> '\\' && text.[i + 2] = '\'' then
+        scan (i + 3) 0
+      else if i + 3 < n && text.[i + 1] = '\\' && text.[i + 3] = '\'' then
+        scan (i + 4) 0
+      else scan (i + 1) 0
+    else scan (i + 1) comment_depth
+  in
+  scan 0 0;
+  List.rev !lits
+
+let sf_sanitize s =
+  let b = Buffer.create (String.length s) in
+  String.iter
+    (fun c ->
+      match c with
+      | '\t' -> Buffer.add_string b "\\t"
+      | '\n' -> Buffer.add_string b "\\n"
+      | '\r' -> Buffer.add_string b "\\r"
+      | c -> Buffer.add_char b c)
+    s;
+  Buffer.contents b
+
+let sf_squash s = sf_sanitize (String.trim (normalise_ws s))
+
+let sf_top_level_name line =
+  let n = String.length line in
+  let drop prefix =
+    let m = String.length prefix in
+    if n >= m && String.sub line 0 m = prefix then
+      Some (String.sub line m (n - m))
+    else None
+  in
+  let rest =
+    match drop "let rec " with
+    | Some r -> Some r
+    | None -> (
+        match drop "let " with
+        | Some r -> Some r
+        | None -> ( match drop "and " with Some r -> Some r | None -> None))
+  in
+  match rest with
+  | None -> None
+  | Some r ->
+      let r = String.trim r in
+      let len = ref 0 in
+      while
+        !len < String.length r
+        &&
+        let c = r.[!len] in
+        (c >= 'a' && c <= 'z')
+        || (c >= 'A' && c <= 'Z')
+        || (c >= '0' && c <= '9')
+        || c = '_' || c = '\''
+      do
+        incr len
+      done;
+      if !len = 0 then None else Some (String.sub r 0 !len)
+
+let sf_top_level_start line =
+  String.length line > 0 && line.[0] <> ' ' && line.[0] <> '\t'
+
+let sf_lines_with_offsets text =
+  let n = String.length text in
+  let rec go i start acc =
+    if i >= n then
+      if start < n then
+        List.rev ((start, String.sub text start (n - start)) :: acc)
+      else List.rev acc
+    else if text.[i] = '\n' then
+      go (i + 1) (i + 1) ((start, String.sub text start (i - start)) :: acc)
+    else go (i + 1) start acc
+  in
+  go 0 0 []
+
+let sf_block_named text name =
+  let lines = sf_lines_with_offsets text in
+  let rec find = function
+    | [] -> ""
+    | (off, line) :: rest -> (
+        match sf_top_level_name line with
+        | Some nm when nm = name ->
+            let rec find_end = function
+              | [] -> String.length text
+              | (o, l) :: more ->
+                  if sf_top_level_start l then o else find_end more
+            in
+            let end_off = find_end rest in
+            String.sub text off (end_off - off)
+        | _ -> find rest)
+  in
+  find lines
+
+let sf_top_level_blocks text =
+  let lines = sf_lines_with_offsets text in
+  let starts =
+    List.filter_map
+      (fun (off, line) ->
+        if sf_top_level_start line then
+          match sf_top_level_name line with
+          | Some name -> Some (off, name)
+          | None -> Some (off, "")
+        else None)
+      lines
+  in
+  let rec build = function
+    | [] -> []
+    | (off, name) :: rest ->
+        let end_off =
+          match rest with (o, _) :: _ -> o | [] -> String.length text
+        in
+        let block = String.sub text off (end_off - off) in
+        (name, block) :: build rest
+  in
+  build starts
+
+let sf_function_at text offset =
+  let prefix = String.sub text 0 (min offset (String.length text)) in
+  let lines = List.rev (String.split_on_char '\n' prefix) in
+  let rec go = function
+    | [] -> "top"
+    | line :: rest -> (
+        match sf_top_level_name line with
+        | Some n -> n
+        | None -> go rest)
+  in
+  go lines
+
+let sf_match_close text start open_c close_c =
+  let n = String.length text in
+  let rec skip_string j =
+    if j >= n then n
+    else if text.[j] = '\\' && j + 1 < n then skip_string (j + 2)
+    else if text.[j] = '"' then j + 1
+    else skip_string (j + 1)
+  in
+  let rec go i depth comment =
+    if i >= n then n - 1
+    else if comment > 0 then
+      if i + 1 < n && text.[i] = '(' && text.[i + 1] = '*' then
+        go (i + 2) depth (comment + 1)
+      else if i + 1 < n && text.[i] = '*' && text.[i + 1] = ')' then
+        go (i + 2) depth (comment - 1)
+      else go (i + 1) depth comment
+    else if i + 1 < n && text.[i] = '(' && text.[i + 1] = '*' then
+      go (i + 2) depth 1
+    else if text.[i] = '"' then go (skip_string (i + 1)) depth 0
+    else if text.[i] = open_c then go (i + 1) (depth + 1) 0
+    else if text.[i] = close_c then
+      if depth = 1 then i else go (i + 1) (depth - 1) 0
+    else go (i + 1) depth 0
+  in
+  go (start + 1) 1 0
+
+let sf_split_semis text =
+  let n = String.length text in
+  let items = ref [] and buf = Buffer.create 64 in
+  let depth = ref 0 and comment = ref 0 in
+  let flush () =
+    items := Buffer.contents buf :: !items;
+    Buffer.clear buf
+  in
+  let rec skip_string j =
+    if j >= n then n
+    else if text.[j] = '\\' && j + 1 < n then skip_string (j + 2)
+    else if text.[j] = '"' then j + 1
+    else skip_string (j + 1)
+  in
+  let rec go i =
+    if i >= n then ()
+    else if !comment > 0 then
+      if i + 1 < n && text.[i] = '(' && text.[i + 1] = '*' then begin
+        incr comment;
+        go (i + 2)
+      end
+      else if i + 1 < n && text.[i] = '*' && text.[i + 1] = ')' then begin
+        decr comment;
+        go (i + 2)
+      end
+      else go (i + 1)
+    else if i + 1 < n && text.[i] = '(' && text.[i + 1] = '*' then begin
+      comment := 1;
+      go (i + 2)
+    end
+    else if text.[i] = '"' then begin
+      let j = skip_string (i + 1) in
+      Buffer.add_string buf (String.sub text i (j - i));
+      go j
+    end
+    else if text.[i] = ';' && !depth = 0 then begin
+      flush ();
+      go (i + 1)
+    end
+    else begin
+      (match text.[i] with
+      | '(' | '[' | '{' -> incr depth
+      | ')' | ']' | '}' -> if !depth > 0 then decr depth
+      | _ -> ());
+      Buffer.add_char buf text.[i];
+      go (i + 1)
+    end
+  in
+  go 0;
+  flush ();
+  List.rev !items
+
+let sf_assoc_keys text =
+  let keys =
+    List.filter_map
+      (fun raw ->
+        let t = String.trim raw in
+        if String.length t = 0 then None
+        else
+          let t =
+            if t.[0] = '(' then String.sub t 1 (String.length t - 1) else t
+          in
+          let t = String.trim t in
+          if String.length t = 0 || t.[0] <> '"' then None
+          else
+            match sf_string_literals t with
+            | l :: _ when l.sf_start = 0 -> Some l.sf_raw
+            | _ -> None)
+      (sf_split_semis text)
+  in
+  keys
+
+let sf_first_assoc_list block =
+  match sf_find_sub block "`Assoc" with
+  | None -> ""
+  | Some a -> (
+      match sf_find_sub_from block "[" a with
+      | None -> ""
+      | Some l ->
+          let r = sf_match_close block l '[' ']' in
+          if r > l then String.sub block (l + 1) (r - l - 1) else "")
+
+let sf_assoc_key_lists block =
+  let rec go from acc =
+    match sf_find_sub_from block "`Assoc" from with
+    | None -> List.rev acc
+    | Some a -> (
+        match sf_find_sub_from block "[" a with
+        | None -> List.rev acc
+        | Some l ->
+            let r = sf_match_close block l '[' ']' in
+            let keys =
+              if r > l then
+                sf_assoc_keys (String.sub block (l + 1) (r - l - 1))
+              else []
+            in
+            go (max (a + 1) (r + 1)) (keys :: acc))
+  in
+  go 0 []
+
+let sf_let_unit_block text =
+  match sf_find_sub text "let () =" with
+  | None -> ""
+  | Some i -> String.sub text i (String.length text - i)
+
+let sf_assoc_list_after block key =
+  match sf_find_sub block ("\"" ^ key ^ "\"") with
+  | None -> ""
+  | Some k -> (
+      match sf_find_sub_from block "`Assoc" k with
+      | None -> ""
+      | Some a -> (
+          match sf_find_sub_from block "[" a with
+          | None -> ""
+          | Some l ->
+              let r = sf_match_close block l '[' ']' in
+              if r > l then String.sub block (l + 1) (r - l - 1) else ""))
+
+let sf_line_with block needle =
+  match
+    List.find_opt (fun l -> has_substring l needle)
+      (String.split_on_char '\n' block)
+  with
+  | Some l -> sf_squash l
+  | None -> "<missing>"
+
+let sf_all_lines_with block needle =
+  List.filter (fun l -> has_substring l needle)
+    (String.split_on_char '\n' block)
+
+let sf_check_ids s =
+  let n = String.length s in
+  let is_digit c = c >= '0' && c <= '9' in
+  let ident c =
+    (c >= 'a' && c <= 'z')
+    || (c >= 'A' && c <= 'Z')
+    || (c >= '0' && c <= '9')
+    || c = '_' || c = '\''
+  in
+  let rec go i acc =
+    if i + 5 > n then List.rev acc
+    else
+      let p = String.sub s i 2 in
+      if
+        (p = "QL" || p = "QP")
+        && is_digit s.[i + 2] && is_digit s.[i + 3] && is_digit s.[i + 4]
+        && (i = 0 || not (ident s.[i - 1]))
+        && (i + 5 >= n || not (ident s.[i + 5]))
+      then go (i + 5) (String.sub s i 5 :: acc)
+      else go (i + 1) acc
+  in
+  go 0 []
+
+let sf_clauses block =
+  let lines = String.split_on_char '\n' block in
+  let arr = Array.of_list lines in
+  let n = Array.length arr in
+  let starts = ref [] in
+  for i = 0 to n - 1 do
+    let t = String.trim arr.(i) in
+    if String.length t > 0 && t.[0] = '|' then starts := i :: !starts
+  done;
+  let starts = List.rev !starts in
+  let rec build acc = function
+    | [] -> List.rev acc
+    | s :: rest ->
+        let e = match rest with x :: _ -> x | [] -> n in
+        let buf = Buffer.create 64 in
+        for i = s to e - 1 do
+          if i > s then Buffer.add_char buf '\n';
+          Buffer.add_string buf arr.(i)
+        done;
+        build (Buffer.contents buf :: acc) rest
+  in
+  build [] starts
+
+let sf_clause_parts clause =
+  match sf_find_sub clause "->" with
+  | None -> (clause, "")
+  | Some i ->
+      ( String.sub clause 0 i,
+        String.sub clause (i + 2) (String.length clause - i - 2) )
+
+let sf_first_literal text =
+  match sf_string_literals text with l :: _ -> Some l.sf_raw | [] -> None
+
+let sf_path_lib name = read_file (pick [ "../lib/" ^ name; "lib/" ^ name ])
+let sf_path_bin name = read_file (pick [ "../bin/" ^ name; "bin/" ^ name ])
+
+let sf_receipt_rows run_checks =
+  let defs =
+    [
+      ("observation_skip_message", "observation-skip");
+      ("init_observation_skip_message", "init-skip");
+      ("action_coverage_skip_message", "action-coverage-skip");
+    ]
+  in
+  List.filter_map
+    (fun (fn, label) ->
+      let block = sf_block_named run_checks fn in
+      match sf_string_literals block with
+      | l :: _ ->
+          Some (sf_join [ "receipt-row"; "lib/run_checks.ml"; label; sf_sanitize l.sf_raw ])
+      | [] -> None)
+    defs
+
+let sf_finding_site_rows file text =
+  let callees = [ "decl_finding"; "module_finding"; "expr_finding"; "node_finding" ] in
+  let sevs = [ "Fail"; "Warn"; "Info" ] in
+  let raw = ref [] in
+  let add_site pos callee id sev =
+    raw := (pos, sf_function_at text pos, callee, id, sev) :: !raw
+  in
+  let parse_check_at win fstart =
+    let id_start = fstart + 8 in
+    if id_start + 5 <= String.length win then
+      let id = String.sub win id_start 5 in
+      if
+        (String.sub id 0 2 = "QL" || String.sub id 0 2 = "QP")
+        && String.for_all (fun c -> c >= '0' && c <= '9')
+             (String.sub id 2 3)
+      then
+        match sf_find_sub_from win " Finding." (id_start + 5) with
+        | None -> None
+        | Some s ->
+            let sev_start = s + 9 in
+            List.find_map
+              (fun sev ->
+                if
+                  sev_start + String.length sev <= String.length win
+                  && String.sub win sev_start (String.length sev) = sev
+                then Some (id, sev)
+                else None)
+              sevs
+      else None
+    else None
+  in
+  (* A callee call whose check id is not a literal (`... ctx check
+     Finding.Warn`): the severity is still a literal, so emit a dynamic-id
+     row. The `skipped_notes` helper's emission site is this shape. *)
+  let parse_dynamic_at win fstart =
+    let sev_start = fstart + 8 in
+    List.find_map
+      (fun sev ->
+        let len = String.length sev in
+        if
+          sev_start + len <= String.length win
+          && String.sub win sev_start len = sev
+          && (sev_start + len = String.length win
+              ||
+              let c = win.[sev_start + len] in
+              not
+                ((c >= 'a' && c <= 'z')
+                || (c >= 'A' && c <= 'Z')
+                || (c >= '0' && c <= '9')
+                || c = '_'))
+        then Some ("dynamic", sev)
+        else None)
+      sevs
+  in
+  let find_check win =
+    let n = String.length win in
+    let rec go i =
+      if i + 8 > n then None
+      else
+        match sf_find_sub_from win "Finding." i with
+        | None -> None
+        | Some f -> (
+            match parse_check_at win f with
+            | Some _ as found -> found
+            | None -> (
+                match parse_dynamic_at win f with
+                | Some _ as found -> found
+                | None -> go (f + 8)))
+    in
+    go 0
+  in
+  List.iter
+    (fun callee ->
+      List.iter
+        (fun pos ->
+          let boundary =
+            pos = 0
+            ||
+            let c = text.[pos - 1] in
+            not
+              ((c >= 'a' && c <= 'z')
+              || (c >= 'A' && c <= 'Z')
+              || (c >= '0' && c <= '9')
+              || c = '_')
+          in
+          if boundary then
+            let win_end = min (String.length text) (pos + 260) in
+            let win = String.sub text pos (win_end - pos) in
+            let win =
+              match sf_find_sub win ";" with
+              | Some c -> String.sub win 0 c
+              | None -> win
+            in
+            match find_check win with
+            | Some (id, sev) -> add_site pos callee id sev
+            | None -> ())
+        (sf_find_all text callee))
+    callees;
+  List.iter
+    (fun pos ->
+      let marker = "skipped_notes Finding." in
+      let id_start = pos + String.length marker in
+      if id_start + 5 <= String.length text then
+        let id = String.sub text id_start 5 in
+        if String.sub id 0 2 = "QL" || String.sub id 0 2 = "QP" then
+          add_site pos "skipped_notes" id "dynamic")
+    (sf_find_all text "skipped_notes Finding.");
+  let sorted =
+    List.sort (fun (a, _, _, _, _) (b, _, _, _, _) -> compare a b) !raw
+  in
+  let counters = Hashtbl.create 16 in
+  List.map
+    (fun (_pos, fn, callee, id, sev) ->
+      let n =
+        1 + (match Hashtbl.find_opt counters fn with Some k -> k | None -> 0)
+      in
+      Hashtbl.replace counters fn n;
+      sf_join
+        [
+          "ql-result-row";
+          file;
+          fn;
+          "#" ^ string_of_int n;
+          callee;
+          id;
+          sev;
+        ])
+    sorted
+
+let sf_literal_rows file text =
+  let counters = Hashtbl.create 16 in
+  List.map
+    (fun (l : sf_literal) ->
+      let fn = sf_function_at text l.sf_start in
+      let n =
+        1 + (match Hashtbl.find_opt counters fn with Some k -> k | None -> 0)
+      in
+      Hashtbl.replace counters fn n;
+      sf_join
+        [ "ql-message"; file; fn; "#" ^ string_of_int n; sf_sanitize l.sf_raw ])
+    (sf_string_literals text)
+
+let sf_finding_map_rows text =
+  let all_block = sf_block_named text "all_checks" in
+  let ids = sf_check_ids all_block in
+  let map_of_block name =
+    let tbl = Hashtbl.create 16 in
+    List.iter
+      (fun clause ->
+        let lhs, rhs = sf_clause_parts clause in
+        match sf_first_literal rhs with
+        | None -> ()
+        | Some lit ->
+            List.iter (fun id -> Hashtbl.replace tbl id lit) (sf_check_ids lhs))
+      (sf_clauses (sf_block_named text name));
+    tbl
+  in
+  let names = map_of_block "check_name" in
+  let strings = map_of_block "string_of_check" in
+  let mode_ctor =
+    let tbl = Hashtbl.create 8 in
+    List.iter
+      (fun clause ->
+        let lhs, rhs = sf_clause_parts clause in
+        match sf_first_literal rhs with
+        | None -> ()
+        | Some lit ->
+            let ctor = String.trim lhs in
+            let ctor =
+              if String.length ctor > 0 && ctor.[0] = '|' then
+                String.trim (String.sub ctor 1 (String.length ctor - 1))
+              else ctor
+            in
+            if ctor <> "" && ctor.[0] <> '_' then Hashtbl.replace tbl ctor lit)
+      (sf_clauses (sf_block_named text "string_of_mode"));
+    tbl
+  in
+  let mode_of_check = Hashtbl.create 16 in
+  List.iter
+    (fun clause ->
+      let lhs, rhs = sf_clause_parts clause in
+      let ctor =
+        let t = String.trim rhs in
+        let len = ref 0 in
+        while
+          !len < String.length t
+          &&
+          let c = t.[!len] in
+          (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
+        do
+          incr len
+        done;
+        String.sub t 0 !len
+      in
+      let mode =
+        Option.value ~default:"<missing>" (Hashtbl.find_opt mode_ctor ctor)
+      in
+      List.iter (fun id -> Hashtbl.replace mode_of_check id mode) (sf_check_ids lhs))
+    (sf_clauses (sf_block_named text "check_mode"));
+  let lookup tbl id =
+    Option.value ~default:"<missing>" (Hashtbl.find_opt tbl id)
+  in
+  let per_check =
+    List.map
+      (fun id ->
+        sf_join
+          [
+            "check-row";
+            "lib/finding.ml";
+            id;
+            "name=" ^ sf_sanitize (lookup names id);
+            "mode=" ^ sf_sanitize (lookup mode_of_check id);
+            "string=" ^ sf_sanitize (lookup strings id);
+          ])
+      ids
+  in
+  let severity_tbl = Hashtbl.create 4 in
+  List.iter
+    (fun clause ->
+      let lhs, rhs = sf_clause_parts clause in
+      match sf_first_literal rhs with
+      | None -> ()
+      | Some lit ->
+          let ctor = String.trim lhs in
+          let ctor =
+            if String.length ctor > 0 && ctor.[0] = '|' then
+              String.trim (String.sub ctor 1 (String.length ctor - 1))
+            else ctor
+          in
+          if ctor <> "" && ctor.[0] <> '_' then Hashtbl.replace severity_tbl ctor lit)
+    (sf_clauses (sf_block_named text "string_of_severity"));
+  let sev_order = [ "Fail"; "Warn"; "Info" ] in
+  per_check
+  @ [
+      sf_join
+        [
+          "check-row";
+          "lib/finding.ml";
+          "all_checks";
+          String.concat "," ids;
+        ];
+      sf_join
+        [
+          "check-row";
+          "lib/finding.ml";
+          "severity";
+          String.concat ";"
+            (List.map
+               (fun c ->
+                 c ^ "="
+                 ^ Option.value ~default:"<missing>"
+                     (Hashtbl.find_opt severity_tbl c))
+               sev_order);
+        ];
+    ]
+
+let sf_report_rows report =
+  let rows = ref [] in
+  let add fields = rows := sf_join ("report-row" :: "lib/report.ml" :: fields) :: !rows in
+  let skipped = sf_block_named report "skipped_checks" in
+  let run_list, else_list =
+    match sf_find_sub skipped "if run_mode then" with
+    | None -> ([], [])
+    | Some i ->
+        let after =
+          String.sub skipped (i + String.length "if run_mode then")
+            (String.length skipped - i - String.length "if run_mode then")
+        in
+        (match sf_find_sub after "else" with
+        | None -> (sf_check_ids after, [])
+        | Some e ->
+            ( sf_check_ids (String.sub after 0 e),
+              sf_check_ids
+                (String.sub after (e + 4) (String.length after - e - 4)) ))
+  in
+  add
+    [
+      "skipped_checks";
+      "run=" ^ String.concat "," run_list;
+      "lint=" ^ String.concat "," else_list;
+    ];
+  let skip_default = ref "" in
+  List.iter
+    (fun clause ->
+      let lhs, rhs = sf_clause_parts clause in
+      let ids = sf_check_ids lhs in
+      match sf_first_literal rhs with
+      | None -> ()
+      | Some lit -> (
+          match ids with
+          | [] -> skip_default := lit
+          | _ ->
+              List.iter
+                (fun id -> add [ "skip-reason"; id; sf_sanitize lit ])
+                ids))
+    (sf_clauses (sf_block_named report "skip_reason"));
+  add [ "skip-reason"; "default"; sf_sanitize !skip_default ];
+  let status = sf_block_named report "string_of_status" in
+  let statuses =
+    List.filter_map
+      (fun clause ->
+        let lhs, rhs = sf_clause_parts clause in
+        match sf_first_literal rhs with
+        | None -> None
+        | Some lit ->
+            let ctor = String.trim lhs in
+            let ctor =
+              if String.length ctor > 0 && ctor.[0] = '|' then
+                String.trim (String.sub ctor 1 (String.length ctor - 1))
+              else ctor
+            in
+            if ctor = "" || ctor.[0] = '_' then None
+            else Some (ctor ^ "=" ^ sf_sanitize lit))
+      (sf_clauses status)
+  in
+  add [ "status"; String.concat ";" statuses ];
+  let render = sf_block_named report "render_rows" in
+  let section_rows = ref [] in
+  let idx = ref 0 in
+  let rec scan_sections from =
+    match sf_find_sub_from render "render_section \"" from with
+    | None -> ()
+    | Some i -> (
+        match sf_find_sub_from render "[" i with
+        | None -> ()
+        | Some l ->
+            let r = sf_match_close render l '[' ']' in
+            let marker_end = i + String.length "render_section " in
+            let header = String.sub render marker_end (l - marker_end) in
+            let title =
+              match sf_first_literal header with Some t -> t | None -> ""
+            in
+            let ids =
+              if r > l then sf_check_ids (String.sub render (l + 1) (r - l - 1))
+              else []
+            in
+            incr idx;
+            section_rows :=
+              (string_of_int !idx, sf_sanitize title, String.concat "," ids)
+              :: !section_rows;
+            scan_sections (r + 1))
+  in
+  scan_sections 0;
+  List.iter
+    (fun (n, title, ids) -> add [ "section"; n; title; ids ])
+    (List.rev !section_rows);
+  List.rev !rows
+
+let sf_json_rows report =
+  let block = sf_block_named report "json" in
+  let assoc_lists = sf_assoc_key_lists block in
+  let top =
+    match
+      List.find_opt
+        (fun ks -> List.mem "tool" ks && List.mem "exit" ks)
+        assoc_lists
+    with
+    | Some ks -> ks
+    | None -> []
+  in
+  let check_entry = sf_assoc_keys (sf_first_assoc_list block) in
+  let summary =
+    sf_assoc_keys (sf_assoc_list_after block "summary")
+  in
+  let dedup = sf_assoc_keys (sf_assoc_list_after block "dedup") in
+  let field_ctx ctx keys =
+    List.map
+      (fun k -> sf_join [ "summary-field"; "lib/report.ml"; ctx; k ])
+      keys
+  in
+  field_ctx "report" top @ field_ctx "check-entry" check_entry
+  @ field_ctx "summary" summary @ field_ctx "dedup" dedup
+
+let sf_cli_rows cli =
+  let rows = ref [] in
+  let add fields = rows := sf_join ("cli-flag" :: "bin/quint_audit_cli.ml" :: fields) :: !rows in
+  let blocks = sf_top_level_blocks cli in
+  let arg_block name =
+    match List.assoc_opt name blocks with Some b -> b | None -> ""
+  in
+  let banner name = (String.length name > 4 && String.sub name (String.length name - 4) 4 = "_arg") in
+  let flag_names block =
+    match sf_find_sub block "run_int_arg" with
+    | Some _ -> (
+        match sf_string_literals block with l :: _ -> [ l.sf_raw ] | [] -> [])
+    | None -> (
+        match sf_find_sub block "info [" with
+        | None -> []
+        | Some i ->
+            let l = i + String.length "info " in
+            let r = sf_match_close block l '[' ']' in
+            if r > l then
+              List.map (fun (x : sf_literal) -> x.sf_raw)
+                (sf_string_literals (String.sub block (l + 1) (r - l - 1)))
+            else [])
+  in
+  let kind_of block =
+    if has_substring block "required" && has_substring block "pos 0" then
+      ("required-pos", "string", "pos=0")
+    else if has_substring block "opt_all" then
+      ("opt_all",
+       (if has_substring block "string" then "string" else "<type>"),
+       "default=[]")
+    else if has_substring block "enum [" then
+      let vals =
+        match sf_find_sub block "enum [" with
+        | None -> []
+        | Some i ->
+            let r = sf_match_close block (i + 5) '[' ']' in
+            if r > i then
+              List.map (fun (x : sf_literal) -> x.sf_raw)
+                (sf_string_literals (String.sub block (i + 6) (r - i - 6)))
+            else []
+      in
+      let ctor =
+        let variants =
+          sf_find_all block "`" |> List.filter_map (fun i ->
+            let n = String.length block in
+            let j = ref (i + 1) in
+            while !j < n &&
+              let c = block.[!j] in
+              (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || (c >= '0' && c <= '9') || c = '_'
+            do incr j done;
+            if !j > i + 1 then Some (i, String.sub block (i + 1) (!j - i - 1)) else None)
+        in
+        match
+          List.find_opt
+            (fun (_, v) ->
+              List.exists
+                (fun e -> String.lowercase_ascii e = String.lowercase_ascii v)
+                vals)
+            variants
+        with
+        | Some (_, v) -> String.lowercase_ascii v
+        | None -> "<default>"
+      in
+      ("opt", "enum", "values=" ^ String.concat "," vals ^ ";default=" ^ ctor)
+    else if has_substring block "opt (some string) None" then
+      ("opt", "string", "default=none")
+    else if has_substring block "opt float " then
+      let def =
+        match sf_find_sub block "opt float " with
+        | None -> "<default>"
+        | Some i ->
+            let j = i + String.length "opt float " in
+            let k = ref j in
+            while !k < String.length block &&
+              let c = block.[!k] in (c >= '0' && c <= '9') || c = '.'
+            do incr k done;
+            String.sub block j (!k - j)
+      in
+      ("opt", "float", "default=" ^ def)
+    else if has_substring block "run_int_arg" then
+      let def =
+        match sf_string_literals block with
+        | l1 :: l2 :: _ ->
+            String.trim
+              (String.sub block l1.sf_end (l2.sf_start - l1.sf_end))
+        | _ -> "<default>"
+      in
+      ("opt", "int", "default=" ^ def)
+    else if has_substring block "opt int " then
+      let def =
+        match sf_find_sub block "opt int " with
+        | None -> "<default>"
+        | Some i ->
+            let j = i + String.length "opt int " in
+            let k = ref j in
+            while !k < String.length block &&
+              let c = block.[!k] in (c >= '0' && c <= '9')
+            do incr k done;
+            String.sub block j (!k - j)
+      in
+      ("opt", "int", "default=" ^ def)
+    else ("?", "?", "?")
+  in
+  List.iter
+    (fun (name, block) ->
+      if banner name && name <> "run_int_arg" then begin
+        let flags = flag_names block in
+        let kind, typ, rest = kind_of block in
+        let flag_text =
+          match flags with
+          | [] -> "flags="
+          | _ ->
+              "flags="
+              ^ String.concat "," (List.map (fun f -> "--" ^ f) flags)
+        in
+        add [ "arg"; name; flag_text; "kind=" ^ kind; "type=" ^ typ; rest ]
+      end
+      else if name = "quint_name" then begin
+        match sf_string_literals block with
+        | l :: _ -> add [ "quint-default"; sf_sanitize l.sf_raw ]
+        | [] -> ()
+      end)
+    blocks;
+  List.iter
+    (fun (cmd_block, fn) ->
+      let block = arg_block cmd_block in
+      let args =
+        match sf_find_sub block "Term.(" with
+        | None -> []
+        | Some i ->
+            let r = sf_match_close block i '(' ')' in
+            let term = if r > i then String.sub block i (r - i + 1) else block in
+            (* split on '$' and take the following identifier *)
+            let parts = String.split_on_char '$' term in
+            (match parts with
+            | _ :: rest ->
+                List.filter_map
+                  (fun part ->
+                    let t = String.trim part in
+                    let len = ref 0 in
+                    while
+                      !len < String.length t
+                      &&
+                      let c = t.[!len] in
+                      (c >= 'a' && c <= 'z')
+                      || (c >= 'A' && c <= 'Z')
+                      || (c >= '0' && c <= '9')
+                      || c = '_'
+                    do incr len done;
+                    if !len = 0 then None else Some (String.sub t 0 !len))
+                  rest
+            | [] -> [])
+      in
+      add [ "subcommand-terms"; cmd_block; fn; String.concat "," args ];
+      let subname =
+        match sf_find_sub block "Cmd.info \"" with
+        | None -> ""
+        | Some i -> (
+            match sf_first_literal (String.sub block i (String.length block - i)) with
+            | Some s -> s
+            | None -> "")
+      in
+      add [ "subcommand-name"; cmd_block; subname ])
+    [ ("lint_cmd", "lint"); ("full_cmd", "full") ];
+  let unit_block = sf_let_unit_block cli in
+  (match if unit_block = "" then None else Some unit_block with
+  | None -> ()
+  | Some b ->
+      (match sf_find_sub b "Cmd.group info [" with
+      | None -> ()
+      | Some i ->
+          let l = i + String.length "Cmd.group info " in
+          let r = sf_match_close b l '[' ']' in
+          if r > l then begin
+            let inside = String.sub b (l + 1) (r - l - 1) in
+            let names =
+              String.split_on_char ';' inside
+              |> List.map String.trim
+              |> List.filter (fun s -> s <> "")
+            in
+            add [ "group"; String.concat "," names ]
+          end);
+      (match sf_find_sub b "Cmd.eval' ~term_err:" with
+      | None -> ()
+      | Some i ->
+          let j = i + String.length "Cmd.eval' ~term_err:" in
+          let k = ref j in
+          while !k < String.length b && b.[!k] >= '0' && b.[!k] <= '9' do
+            incr k
+          done;
+          add [ "term-err"; String.sub b j (!k - j) ]);
+      (match sf_find_sub b "exit (contract_exit code)" with
+      | Some _ -> add [ "main-exit"; "exit (contract_exit code)" ]
+      | None -> ());
+      let cname =
+        match sf_find_sub b "Cmd.info \"" with
+        | None -> ""
+        | Some i -> (
+            match sf_first_literal (String.sub b i (String.length b - i)) with
+            | Some s -> s
+            | None -> "")
+      in
+      add [ "command-name"; sf_sanitize cname ]);
+  List.rev !rows
+
+let sf_exit_rows () =
+  let rows = ref [] in
+  let add fields = rows := sf_join ("exit-path" :: fields) :: !rows in
+  let cli = sf_path_bin "quint_audit_cli.ml" in
+  List.iter
+    (fun pos ->
+      let marker = "Cmd.Exit.info " in
+      let j = pos + String.length marker in
+      let k = ref j in
+      while !k < String.length cli && cli.[!k] >= '0' && cli.[!k] <= '9' do incr k done;
+      if !k > j then
+        add
+          [
+            "bin/quint_audit_cli.ml";
+            "exit-contract";
+            String.sub cli j (!k - j);
+          ])
+    (sf_find_all cli "Cmd.Exit.info ");
+  let ce = sf_block_named cli "contract_exit" in
+  let ce_body =
+    match sf_find_sub ce "=" with
+    | Some i -> sf_squash (String.sub ce (i + 1) (String.length ce - i - 1))
+    | None -> sf_squash ce
+  in
+  add [ "bin/quint_audit_cli.ml"; "contract-exit"; ce_body ];
+  List.iter
+    (fun fn ->
+      let block = sf_block_named cli fn in
+      let ok =
+        if has_substring block "Report.exit_code" then "exit_code" else "<missing>"
+      in
+      let err =
+        match sf_find_sub block "| Error error ->" with
+        | None -> "<missing>"
+        | Some i ->
+            let after =
+              String.sub block i (String.length block - i)
+              |> String.split_on_char '\n'
+            in
+            (match
+               List.find_opt
+                 (fun l ->
+                   let t = String.trim l in
+                   String.length t = 1 && t.[0] >= '0' && t.[0] <= '9')
+                 after
+             with
+            | Some l -> String.trim l
+            | None -> "<missing>")
+      in
+      add [ "bin/quint_audit_cli.ml"; fn; "ok=" ^ ok; "error=" ^ err ])
+    [ "lint"; "full" ];
+  let main = sf_let_unit_block cli in
+  (match sf_find_sub main "Cmd.eval' ~term_err:" with
+  | Some i ->
+      let j = i + String.length "Cmd.eval' ~term_err:" in
+      let k = ref j in
+      while !k < String.length main && main.[!k] >= '0' && main.[!k] <= '9' do incr k done;
+      add [ "bin/quint_audit_cli.ml"; "term-err"; String.sub main j (!k - j) ]
+  | None -> ());
+  (match sf_find_sub main "exit (contract_exit code)" with
+  | Some _ -> add [ "bin/quint_audit_cli.ml"; "main-exit"; "contract_exit" ]
+  | None -> ());
+  let report = sf_path_lib "report.ml" in
+  let make = sf_block_named report "make" in
+  (match sf_find_sub make "exit_code =" with
+  | Some i ->
+      let line =
+        List.find_opt
+          (fun l -> has_substring l "exit_code =")
+          (String.split_on_char '\n' (String.sub make i (String.length make - i)))
+      in
+      let body =
+        match line with
+        | Some l -> sf_squash l
+        | None -> "<missing>"
+      in
+      add [ "lib/report.ml"; "make-exit-code"; body ]
+  | None -> add [ "lib/report.ml"; "make-exit-code"; "<missing>" ]);
+  let analysis = sf_path_lib "analysis.ml" in
+  let ec = sf_block_named analysis "exit_code" in
+  let body =
+    match sf_find_sub ec "=" with
+    | Some i -> sf_squash (String.sub ec (i + 1) (String.length ec - i - 1))
+    | None -> "<missing>"
+  in
+  add [ "lib/analysis.ml"; "error-exit"; body ];
+  let hl = sf_path_bin "horizon_lint.ml" in
+  let hmain = sf_let_unit_block hl in
+  (match sf_find_sub hmain "Cmd.eval' ~term_err:" with
+  | Some i ->
+      let j = i + String.length "Cmd.eval' ~term_err:" in
+      let k = ref j in
+      while !k < String.length hmain && hmain.[!k] >= '0' && hmain.[!k] <= '9' do incr k done;
+      add [ "bin/horizon_lint.ml"; "term-err"; String.sub hmain j (!k - j) ]
+  | None -> ());
+  (match sf_find_sub hmain "match code with" with
+  | Some i ->
+      let line =
+        List.find_opt
+          (fun l -> has_substring l "match code with")
+          (String.split_on_char '\n' (String.sub hmain i (String.length hmain - i)))
+      in
+      add
+        [
+          "bin/horizon_lint.ml";
+          "main-exit";
+          sf_squash (match line with Some l -> l | None -> "<missing>");
+        ]
+  | None -> ());
+  let hlint = sf_block_named hl "lint" in
+  let digits =
+    String.split_on_char '\n' hlint
+    |> List.filter_map (fun l ->
+           let t = String.trim l in
+           if String.length t = 1 && t.[0] >= '0' && t.[0] <= '9' then
+             Some (String.make 1 t.[0])
+           else
+             match sf_find_sub t "else " with
+             | Some i ->
+                 let rest =
+                   String.trim
+                     (String.sub t (i + 5) (String.length t - i - 5))
+                 in
+                 let len = ref 0 in
+                 while
+                   !len < String.length rest
+                   && rest.[!len] >= '0'
+                   && rest.[!len] <= '9'
+                 do
+                   incr len
+                 done;
+                 if !len > 0 then Some (String.sub rest 0 !len) else None
+             | None -> None)
+  in
+  add [ "bin/horizon_lint.ml"; "lint-exits"; String.concat "," digits ];
+  List.rev !rows
+
+let sf_drive_rows finding run_checks =
+  let rows = ref [] in
+  let add fields = rows := sf_join ("drive-layer" :: fields) :: !rows in
+  let name_tbl = Hashtbl.create 16 and mode_tbl = Hashtbl.create 16 in
+  List.iter
+    (fun clause ->
+      let lhs, rhs = sf_clause_parts clause in
+      match sf_first_literal rhs with
+      | None -> ()
+      | Some lit ->
+          List.iter (fun id -> Hashtbl.replace name_tbl id lit) (sf_check_ids lhs))
+    (sf_clauses (sf_block_named finding "check_name"));
+  let mode_ctor = Hashtbl.create 8 in
+  List.iter
+    (fun clause ->
+      let lhs, rhs = sf_clause_parts clause in
+      match sf_first_literal rhs with
+      | None -> ()
+      | Some lit ->
+          let ctor = String.trim lhs in
+          let ctor =
+            if String.length ctor > 0 && ctor.[0] = '|' then
+              String.trim (String.sub ctor 1 (String.length ctor - 1))
+            else ctor
+          in
+          if ctor <> "" && ctor.[0] <> '_' then Hashtbl.replace mode_ctor ctor lit)
+    (sf_clauses (sf_block_named finding "string_of_mode"));
+  List.iter
+    (fun clause ->
+      let lhs, rhs = sf_clause_parts clause in
+      let t = String.trim rhs in
+      let len = ref 0 in
+      while
+        !len < String.length t
+        &&
+        let c = t.[!len] in
+        (c >= 'a' && c <= 'z') || (c >= 'A' && c <= 'Z') || c = '_'
+      do incr len done;
+      let ctor = String.sub t 0 !len in
+      let mode =
+        Option.value ~default:"<missing>" (Hashtbl.find_opt mode_ctor ctor)
+      in
+      List.iter (fun id -> Hashtbl.replace mode_tbl id mode) (sf_check_ids lhs))
+    (sf_clauses (sf_block_named finding "check_mode"));
+  let layers = [ "QL004"; "QL007"; "QL010"; "QL011" ] in
+  List.iter
+    (fun id ->
+      let name =
+        Option.value ~default:"<missing>" (Hashtbl.find_opt name_tbl id)
+      in
+      let mode =
+        Option.value ~default:"<missing>" (Hashtbl.find_opt mode_tbl id)
+      in
+      add [ "lib/finding.ml"; id; "name=" ^ sf_sanitize name; "mode=" ^ sf_sanitize mode ])
+    layers;
+  List.iter
+    (fun (fn, block) ->
+      if fn <> "" then
+        List.iter
+          (fun id ->
+            if has_substring block ("Finding." ^ id) then
+              add [ "lib/run_checks.ml"; id; "function=" ^ fn ])
+          layers)
+    (sf_top_level_blocks run_checks);
+  List.rev !rows
+
+let sf_resolution_rows run_checks =
+  let rows = ref [] in
+  let add fields =
+    rows := sf_join ("resolution-shape" :: "lib/run_checks.ml" :: fields) :: !rows
+  in
+  let unq = sf_block_named run_checks "unqualified_import_name" in
+  add
+    [
+      "unqualified_import_name";
+      "import-wildcard";
+      sf_line_with unq "def_name = Some \"*\"";
+    ];
+  add
+    [
+      "unqualified_import_name";
+      "instance-wildcard";
+      sf_line_with unq "qualified_name = None";
+    ];
+  let ret = sf_block_named run_checks "resolved_export_target" in
+  add
+    [
+      "resolved_export_target";
+      "alias-precedence";
+      sf_line_with ret "aliased_module_name m target";
+    ];
+  add
+    [
+      "resolved_export_target";
+      "module-fallback";
+      sf_line_with ret "if declared target then Some target else None";
+    ];
+  let uc = sf_block_named run_checks "unit_closure" in
+  add
+    [
+      "unit_closure";
+      "unqualified-import";
+      sf_line_with uc "unqualified_import_name d";
+    ];
+  add
+    [
+      "unit_closure";
+      "reexport-target";
+      sf_line_with uc "resolved_export_target ~declared m target";
+    ];
+  add
+    [
+      "unit_closure";
+      "reexport-wildcard";
+      sf_line_with uc "| Some \"*\" -> inner";
+    ];
+  add
+    [
+      "unit_closure";
+      "reexport-named";
+      sf_line_with uc "String.equal e.unit_declaration.Ir.name exported";
+    ];
+  let ns = sf_block_named run_checks "namespace_lookup" in
+  add
+    [
+      "namespace_lookup";
+      "wildcard-reexport";
+      sf_line_with ns "| Some \"*\" -> true";
+    ];
+  add
+    [
+      "namespace_lookup";
+      "named-reexport";
+      sf_line_with ns "String.equal exported name";
+    ];
+  add
+    [
+      "namespace_lookup";
+      "import-edge";
+      sf_line_with ns "unqualified_import_name d";
+    ];
+  add
+    [
+      "namespace_lookup";
+      "export-target";
+      sf_line_with ns "resolved_export_target ~declared m target";
+    ];
+  List.iteri
+    (fun i line ->
+      add [ "namespace_lookup"; "walk-" ^ string_of_int (i + 1); sf_squash line ])
+    (sf_all_lines_with ns "namespace_lookup ctx ~visited t name");
+  let qt = sf_block_named run_checks "qualified_target" in
+  add [ "qualified_target"; "split"; sf_line_with qt "split_qualified_name raw" ];
+  add
+    [
+      "qualified_target";
+      "alias-binding";
+      sf_line_with qt "resolved_export_target ~declared m qualifier";
+    ];
+  add
+    [
+      "qualified_target";
+      "member-provenance";
+      sf_line_with qt "namespace_lookup ctx ~visited:[] t member";
+    ];
+  let cl = sf_block_named run_checks "closure_items" in
+  let markers =
+    [
+      ("own-table", "Symbols.mem tbl.Symbols.by_name resolved");
+      ("provenance", "namespace_lookup ctx ~visited:[] decl_module resolved");
+      ("unit-scope", "Hashtbl.mem scope_tbl resolved");
+    ]
+  in
+  let positioned =
+    List.filter_map
+      (fun (label, needle) ->
+        match sf_find_sub cl needle with
+        | Some i -> Some (i, label)
+        | None -> None)
+      markers
+  in
+  let ordered =
+    List.sort (fun (a, _) (b, _) -> compare a b) positioned
+    |> List.map snd
+  in
+  add
+    [
+      "closure_items";
+      "resolution-order";
+      String.concat ">" ordered;
+    ];
+  add
+    [
+      "closure_items";
+      "qualified-branch";
+      sf_line_with cl "qualified_target ctx decl_module name";
+    ];
+  add
+    [
+      "closure_items";
+      "own-table";
+      sf_line_with cl "Symbols.mem tbl.Symbols.by_name resolved";
+    ];
+  add
+    [
+      "closure_items";
+      "provenance";
+      sf_line_with cl "namespace_lookup ctx ~visited:[] decl_module resolved";
+    ];
+  add
+    [
+      "closure_items";
+      "unit-scope";
+      sf_line_with cl "Hashtbl.mem scope_tbl resolved";
+    ];
+  List.rev !rows
+
+let sf_generated_rows () =
+  let run_checks = sf_path_lib "run_checks.ml" in
+  let checks = sf_path_lib "checks.ml" in
+  let finding = sf_path_lib "finding.ml" in
+  let report = sf_path_lib "report.ml" in
+  let cli = sf_path_bin "quint_audit_cli.ml" in
+  let rows =
+    sf_receipt_rows run_checks
+    @ sf_finding_site_rows "lib/run_checks.ml" run_checks
+    @ sf_finding_site_rows "lib/checks.ml" checks
+    @ sf_literal_rows "lib/run_checks.ml" run_checks
+    @ sf_finding_map_rows finding
+    @ sf_report_rows report
+    @ sf_json_rows report
+    @ sf_cli_rows cli
+    @ sf_exit_rows ()
+    @ sf_drive_rows finding run_checks
+    @ sf_resolution_rows run_checks
+  in
+  List.sort_uniq String.compare rows
+
+let sf_evidence_path =
+  pick [ "evidence/generated-surface.txt"; "test/evidence/generated-surface.txt" ]
+
+let sf_pin_rows () =
+  if Sys.file_exists sf_evidence_path then
+    String.split_on_char '\n' (read_file sf_evidence_path)
+    |> List.filter (fun l -> String.length l > 0)
+  else []
+
+let sf_cell_name row =
+  "surface site: "
+  ^ String.map (fun c -> if c = '\t' || c = '\n' then ' ' else c) row
+
+let sf_surface_suite () =
+  let pin = sf_pin_rows () in
+  let generated = sf_generated_rows () in
+  let per_row =
+    List.map
+      (fun row ->
+        Alcotest.test_case (sf_cell_name row) `Quick (fun () ->
+            if not (List.mem row generated) then
+              failf "surface row absent from the generated set: %s" row))
+      pin
+  in
+  let coverage =
+    Alcotest.test_case "surface table matches the generated set" `Quick (fun () ->
+        let missing =
+          List.filter (fun r -> not (List.mem r pin)) generated
+        in
+        let extra =
+          List.filter (fun r -> not (List.mem r generated)) pin
+        in
+        if missing <> [] || extra <> [] then
+          failf
+            "surface pin drift: %d generated row(s) absent from the pin, %d pin row(s) absent from the generated set; first missing=%s; first extra=%s"
+            (List.length missing) (List.length extra)
+            (match missing with x :: _ -> x | [] -> "-")
+            (match extra with x :: _ -> x | [] -> "-"))
+  in
+  per_row @ [ coverage ]
+
 (* ---------- runner ---------- *)
 
-let () =
-  Alcotest.run "quint-audit"
-    [
+let all_suites =
+  [
       ("sha256", [ Alcotest.test_case "vectors" `Quick test_sha256 ]);
       ( "decode",
         [
@@ -5610,6 +8517,10 @@ let () =
             test_runner_observation_parse;
           Alcotest.test_case "auto-check invariant names" `Quick
             test_runner_auto_invariant_names;
+          Alcotest.test_case "QNT501 non-enumerable refusal" `Quick
+            test_runner_non_enumerable_refusal;
+          Alcotest.test_case "QNT501 refusal location" `Quick
+            test_runner_refusal_location;
           Alcotest.test_case "state parse" `Quick test_runner_state_parse;
           Alcotest.test_case "Sys_error reason is path-independent" `Quick
             test_runner_sys_error_path_independent;
@@ -5749,11 +8660,11 @@ let () =
               test_horizons_unevidenced_discharge;
             Alcotest.test_case "the evidenced retired row passes" `Quick
               test_horizons_evidenced_row_passes;
-            Alcotest.test_case "A2-7: the parser rejects trailing junk and two per line"
+            Alcotest.test_case "the parser rejects trailing junk and two per line"
               `Quick test_horizons_parser_rejects;
-            Alcotest.test_case "RA-3: the discharger owns the class" `Quick
+            Alcotest.test_case "the discharger owns the class" `Quick
               test_horizons_wrong_discharger;
-            Alcotest.test_case "RA-4: the discharge date is a calendar date" `Quick
+            Alcotest.test_case "the discharge date is a calendar date" `Quick
               test_horizons_calendar_date;
            Alcotest.test_case
               ":discharged is an exact token over unquoted text" `Quick
@@ -5802,6 +8713,66 @@ let () =
             test_pipeline_non_ascii_without_quint;
           Alcotest.test_case "two-run stability" `Quick test_report_two_run_stability;
           Alcotest.test_case "full clean exits 0" `Quick test_full_clean;
+          Alcotest.test_case "observation unbounded quantifier skips"
+            `Quick test_full_observation_unbounded_skip;
+          Alcotest.test_case "supplied unbounded invariant skips" `Quick
+            test_full_invariant_unbounded_skip;
+          Alcotest.test_case "violated observation still fails with skip"
+            `Quick test_full_observation_violated_skip;
+          Alcotest.test_case "non-QNT501 observation error still fails"
+            `Quick test_full_observation_error_not_skip;
+          Alcotest.test_case "observation skip row is tied to the refusal" `Quick
+            test_full_observation_skip_tied_to_declaration;
+          Alcotest.test_case "declared observation init skip" `Quick
+            test_full_declared_observation_init_skip;
+          Alcotest.test_case "other init failures keep their teeth" `Quick
+            test_full_init_failure_no_skip;
+          Alcotest.test_case "a cross-file refusal emits no skip row" `Quick
+            test_full_crossfile_no_skip_row;
+          Alcotest.test_case
+            "a cross-file supplied-invariant refusal emits no skip row" `Quick
+            test_full_crossfile_invariant_no_skip_row;
+          Alcotest.test_case
+            "two unbounded observations each take their own skip row" `Quick
+            test_full_two_unbounded_skip_rows;
+          Alcotest.test_case
+            "a helper-routed supplied invariant keeps its skip row" `Quick
+            test_full_helper_routed_skip_row;
+          Alcotest.test_case
+            "a bounded observation sharing a source line takes no skip row"
+            `Quick test_full_sameline_no_false_skip_row;
+          Alcotest.test_case
+            "the reversed same-line pair takes no bounded skip row" `Quick
+            test_full_sameline_order_no_false_skip_row;
+          Alcotest.test_case
+            "the init auto-check tie takes no bounded skip row" `Quick
+            test_full_sameline_init_no_false_skip_row;
+          Alcotest.test_case "the span end-line boundary takes its skip row"
+            `Quick test_full_span_edge_boundary_skip_row;
+          Alcotest.test_case "the span start boundary takes its skip row"
+            `Quick test_full_span_start_boundary_skip_row;
+          Alcotest.test_case
+            "a two-hop provenance walk keeps the supplied skip row" `Quick
+            test_full_twohop_provenance_skip_rows;
+          Alcotest.test_case
+            "a three-hop provenance walk keeps the supplied skip row" `Quick
+            test_full_threehop_provenance_skip_rows;
+          Alcotest.test_case
+            "a qualified reference keeps the supplied skip row" `Quick
+            test_full_qualified_reference_skip_rows;
+          Alcotest.test_case
+            "the unit-scope fallback keeps the supplied skip row" `Quick
+            test_full_unit_scope_fallback_skip_rows;
+          Alcotest.test_case
+            "a helper-of-helper provenance walk keeps the supplied skip row"
+            `Quick test_full_helper_chain_provenance_skip_rows;
+          Alcotest.test_case "the entry path spelling changes no skip row"
+            `Quick test_full_path_spelling_no_false_row;
+          Alcotest.test_case "mixed import layers keep their observation rows"
+            `Quick test_full_mixed_import_layers;
+          Alcotest.test_case
+            "nested, multiline and page-spanning quantifiers keep their rows"
+            `Quick test_full_quantifier_shape_skip_rows;
           Alcotest.test_case "full violation names the action" `Quick test_full_violation;
           Alcotest.test_case "full false init fails QL007" `Quick test_full_init_false;
           Alcotest.test_case "full witness/invariant roles" `Quick
@@ -5992,6 +8963,8 @@ let () =
             test_full_failure_marker_structural;
           Alcotest.test_case "full false-init detail is stable" `Quick
             test_full_false_init_detail;
+          Alcotest.test_case "init skip fails closed on doctored error shapes"
+            `Quick test_full_init_skip_format_drift_fail_closed;
           Alcotest.test_case "CLI did-not-run exits 2" `Quick
             test_cli_full_did_not_run_exit_2;
           Alcotest.test_case "CLI exit contract" `Quick test_cli_exit_contract;
@@ -6001,6 +8974,72 @@ let () =
           Alcotest.test_case
             "pipeline i_refused_disclosed: refused state is disclosed"
             `Quick test_full_refused_state_disclosed;
+          Alcotest.test_case
+            "a shared interior line keeps the supplied skip row" `Quick
+            test_full_interior_line_supplied_skip_rows;
+          Alcotest.test_case
+            "a coincident cross-file position does not double the tie" `Quick
+            test_full_crossfile_position_no_double_match;
+          Alcotest.test_case
+            "a shadowed unit-scope name keeps the supplied skip row" `Quick
+            test_full_shadow_own_decl_skip_rows;
+          Alcotest.test_case
+            "a shadowing sibling import keeps the supplied skip row" `Quick
+            test_full_shadow_sibling_import_skip_rows;
+          Alcotest.test_case
+            "an Int unbounded observation takes its own skip row" `Quick
+            test_full_int_second_unbounded_skip_rows;
+          Alcotest.test_case
+            "a multi-line observation takes its init skip row" `Quick
+            test_full_init_multiline_observation_skip;
+          Alcotest.test_case
+            "a type-annotated observation takes its init skip row" `Quick
+            test_full_init_annotated_observation_skip;
+          Alcotest.test_case
+            "a shared-line observation takes its init skip row" `Quick
+            test_full_init_shared_line_observation_skip;
+          Alcotest.test_case
+            "an imported multi-line observation takes its init skip row"
+            `Quick test_full_init_imported_multiline_skip;
+          Alcotest.test_case
+            "an alias-domain second observation takes its skip row" `Quick
+            test_full_alias_domain_second_unbounded_skip_rows;
+          Alcotest.test_case
+            "a parameterised-domain second observation takes its skip row"
+            `Quick test_full_param_domain_second_unbounded_skip_rows;
+          Alcotest.test_case
+            "the supplied row survives a prior val's leaked extent" `Quick
+            test_full_overlap_supplied_row_survives_leak;
+          Alcotest.test_case
+            "the accounting row survives a prior val's leaked extent" `Quick
+            test_full_overlap_accounting_row_survives_leak;
+          Alcotest.test_case
+            "a leaked witness extent takes no skip row" `Quick
+            test_full_leak_extent_takes_no_skip_row;
+          Alcotest.test_case
+            "a witness val after the unbounded observation keeps the failure"
+            `Quick test_full_val_after_veto_keeps_failure;
+          Alcotest.test_case
+            "a bounded observation neighbour's veto keeps the failure" `Quick
+            test_full_bounded_obs_neighbour_veto;
+          Alcotest.test_case
+            "the tie resolves at one real span" `Quick
+            test_full_tie_resolves_at_one_span;
+          Alcotest.test_case
+            "the maximal leak geometry awards on computed spans" `Quick
+            test_full_overlap_max_awards_on_computed_spans;
+          Alcotest.test_case
+            "the env-bound scan chain terminates on a shadowed parameter"
+            `Quick test_full_env_cycle_scan_terminates;
+          Alcotest.test_case
+            "a swapped-parameter chain keeps its accounting row"
+            `Quick test_full_swapped_param_accounting_row;
+          Alcotest.test_case
+            "the no-swap control keeps its accounting row"
+            `Quick test_full_noswap_accounting_control;
+          Alcotest.test_case
+            "a true parameter cycle terminates and drops the row"
+            `Quick test_full_true_cycle_drops_accounting_row;
         ] );
       ( "sync",
         [
@@ -6010,3 +9049,17 @@ let () =
             test_readme_sync;
         ] );
     ]
+
+let () =
+  match Sys.getenv_opt "QUINT_AUDIT_EMIT_SURFACE" with
+  | Some "1" ->
+      List.iter print_endline (sf_generated_rows ());
+      exit 0
+  | _ ->
+      let surface_suite = sf_surface_suite () in
+      let suites =
+        match Sys.getenv_opt "QUINT_AUDIT_SURFACE_ONLY" with
+        | Some "1" -> [ ("surface", surface_suite) ]
+        | _ -> all_suites @ [ ("surface", surface_suite) ]
+      in
+      Alcotest.run "quint-audit" suites

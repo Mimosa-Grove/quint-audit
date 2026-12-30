@@ -46,9 +46,9 @@ jobs:
         with:
           node-version: 20
       # Runtime dependency: quint, two pinned versions. The suite resolves
-      # `quint` from PATH and its 15 version-gated cells skip below 0.34, so
-      # CI runs the suite TWICE - 0.34.0 first on PATH (228 run, 0 skips),
-      # then 0.33.1 (213 run, 15 skips). The pins move by a recorded
+      # `quint` from PATH and its 62 version-gated cells skip below 0.34, so
+      # CI runs the suite TWICE - 0.34.0 first on PATH (612 run, 0 skips),
+      # then 0.33.1 (550 run, 62 skips). The pins move by a recorded
       # commit, never silence.
       - run: npm install -g @informalsystems/quint@0.33.1
       - run: npm install --prefix "$HOME/quint034" @informalsystems/quint@0.34.0
@@ -58,11 +58,47 @@ jobs:
         run: opam install . --deps-only --with-test
       - name: Build
         run: opam exec -- dune build
-      - name: Test (quint 0.34.0 - 228 run, 0 skips)
+      - name: Test (quint 0.34.0 - 612 run, 0 skips)
         run: |
           PATH="$HOME/quint034/node_modules/.bin:$PATH" opam exec -- dune runtest --force > /tmp/suite-034.log 2>&1
-          grep -q "228 tests" /tmp/suite-034.log
-      - name: Test (quint 0.33.1 - 213 run, 15 skips)
+          grep -q "612 tests" /tmp/suite-034.log
+      - name: Test (quint 0.33.1 - 550 run, 62 skips)
         run: |
           opam exec -- dune runtest --force > /tmp/suite-033.log 2>&1
-          grep -q "213 tests" /tmp/suite-033.log
+          grep -q "550 tests" /tmp/suite-033.log
+  # The specification gate: the in-tree spec set (spec/qcalc.qnt,
+  # spec/rundisc.qnt and spec/irdecode.qnt) passes the built CLI's lint and
+  # the bounded verify cells recorded in spec/README.md. The planted mutants
+  # under spec/mutants/ are not in the gate set.
+  spec-gate:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: ocaml/setup-ocaml@v3
+        with:
+          ocaml-compiler: "5.3"
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+      - uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: "21"
+      - run: java -version 2>&1 | grep -q 'version "21\.'
+      - run: npm install -g @informalsystems/quint@0.34.0
+      - run: test "$(quint --version)" = "0.34.0"
+      - name: Install dependencies
+        run: opam install . --deps-only --with-test
+      - name: Build
+        run: opam exec -- dune build
+      - name: Lint the in-tree specs
+        run: |
+          for spec in qcalc rundisc irdecode; do
+            ./_build/default/bin/quint_audit_cli.exe lint --fail-on=warn "spec/$spec.qnt"
+          done
+      - name: Verify irdecode
+        run: quint verify spec/irdecode.qnt --invariant=i_contract --max-steps=2
+      - name: Verify qcalc
+        run: quint verify spec/qcalc.qnt --invariants i_exhaustive i_sound_true i_sound_false i_refuse_unknown i_eq_identity i_new_kinds_are_subjects i_no_non_property_subject i_admission_requires_nullary i_plain_val_forms_admitted i_coverage_exemption_is_admission i_void_is_a_fail --max-steps=2
+      - name: Verify rundisc
+        run: quint verify spec/rundisc.qnt --invariants i_total i_passed_requires_proof i_failed_requires_proof i_no_verdict i_timeout i_init_pass_requires_rust i_ts_pass_not_evidence i_init_error_both i_unpinned_not_evidence i_warning_no_violation_passes i_observation_rc_keyed i_observation_verdict_rc_keyed i_autoinv_never_init_false i_drive_keyed_on_version i_ql004_red_is_a_finding --max-steps=2

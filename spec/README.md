@@ -29,7 +29,7 @@ the per-spec statements below are the authority for each calculus.
   observable facts of one quint invocation (exit-code class zero /
   nonzero / none, the run's own success and failure summaries, a
   timeout, the capture layer's empty report, the Quint 0.34.0
-  observation outcome, and the 0.34 auto-checked-invariant failure
+  observation outcome and the 0.34 auto-checked-invariant failure
   fact) and the classifier that maps them to `passed` / `failed` /
   `did-not-run`, plus the verdict layer that only `failed` can reach
   and the QL004 witness-drive layer (version keying, the two output
@@ -37,7 +37,7 @@ the per-spec statements below are the authority for each calculus.
   run: the observation verdict is keyed on the exit code - rc 0 is a
   completed no-violation run (reached, or the auto-checked warning
   line), `[not observed]` at rc nonzero is the QL004 red carried as a
-  failed run (a finding, never a run error), and a killed run (rc
+  failed run (a finding, never a run error) and a killed run (rc
   none) is never a pass. An auto-checked-invariant failure is its own
   shape: it is never the `init returns false` reading, and the
   violated-invariant fact is owned by the driven checks (QL010).
@@ -131,7 +131,7 @@ about a future check: `docs/coverage-horizons.jdn` records each class, its
 owner (nil) and its horizon condition, and the horizon lint
 (`quint-audit-horizons`) fails while an owner-nil row survives undischarged.
 The lint also verifies every owner claim: the code must name a
-registered check, the check must own the row's class for the property question,
+registered check, the check must own the row's class for the property question
 and a discharge must carry the discharging check and date in the row itself.
 
 ## Bounded verification record
@@ -148,7 +148,7 @@ The three specs are restructured to lint clean under quint-audit itself -
 every symbolic string the contracts compare or return is a named
 constant (the QL002 rule, followed by construction), the no-op stutter
 branches are out of `step`, the thin delegating actions (setBody,
-setFacts, setTick) are inlined into their runs, and `irdecode.qnt`'s flat
+setFacts, setTick) are inlined into their runs and `irdecode.qnt`'s flat
 i_contract was grouped into two vals, each carrying the tick walk
 as an antecedent (true in every reachable state) so the state dependency
 is explicit and the free-leaf count is inside the truth table's bound.
@@ -178,7 +178,7 @@ Base specs, all green:
 Stated counts are assertions, not prose. `r_fact_universe_size` pins the
 288-cell fact domain, `r_fact_universe_rows_complete` pins every
 rc x observation row at 32 facts, `r_named_shapes_in_universe` pins every
-named shape as a member of that domain, and `r_invariant_arms_reachable`
+named shape as a member of that domain and `r_invariant_arms_reachable`
 pins the contract invariants' central branches as inhabited.
 `r_count_universe_size` pins the 32-cell count-evidence domain and
 `r_ql004_red_arms_reachable` pins both pinned versions' QL004 red arms.
@@ -217,7 +217,7 @@ Invariants, each verified with
 | qcalc | `i_coverage_exemption_is_admission` | the coverage exemption's class is inside the QP001 admission class, so an unadmitted val form can never be exempted from a coverage row |
 | rundisc | `i_total` | every observable combination hits exactly one state |
 | rundisc | `i_passed_requires_proof` | `passed` needs a completed run - an observation outcome at rc 0 with no failure summary, or rc 0 and the success summary; rc 0 with empty output is never `passed`, and rc none (a killed run) is never `passed` |
-| rundisc | `i_failed_requires_proof` | `failed` needs rc != 0 and failure evidence: the failure summary, an observation outcome (the `[not observed]` red), or an auto-checked-invariant failure |
+| rundisc | `i_failed_requires_proof` | `failed` needs rc != 0 and failure evidence: the failure summary, an observation outcome (the `[not observed]` red) or an auto-checked-invariant failure |
 | rundisc | `i_observation_rc_keyed` | the 0.34 observation verdict is keyed on rc: rc 0 passes, rc nonzero is the QL004 red (failed, never a run error), rc none is never a pass |
 | rundisc | `i_warning_no_violation_passes` | the 0.34 auto-checked observation warning line (rc 0) is a no-violation pass, kept distinct from the unreached shape at rc nonzero |
 | rundisc | `i_observation_verdict_rc_keyed` | on a completed run, an observation outcome carries the lint verdict exactly when rc is nonzero |
@@ -392,12 +392,12 @@ them are pinned in the shapes here:
   (`qcalc i_void_is_a_fail`). The 0.34 property-subject admission adds cells
   over the qualifier x arity domain: a nullary `invariant` and a nullary
   `observation` are admitted, a parameterised one is not, an action is never
-  admitted, and a parameterised plain `val` and `temporal` are admitted at any
+  admitted and a parameterised plain `val` and `temporal` are admitted at any
   arity (`test_qp001_parameterised_subjects`, the
   `qcalc i_plain_val_forms_admitted` cell). The composed cell
   (`qcalc i_coverage_exemption_is_admission`) pins the other half: the
   parameterised `val` and `temporal` in its fixture draw no coverage row,
-  so the exemption is exercised only on a declaration QP001 checks. The
+  so the exemption is exercised only on a declaration QP001 checks.
   The coverage amendment adds two cells over the `gated_param_probe` fixture: a
   parameterised `pure def`, `invariant` and `observation` draw no QP001 row
   and one `info` coverage row each with no owner
@@ -410,7 +410,7 @@ them are pinned in the shapes here:
   runs: the masked-crash shape (rc 0 with empty output) first, then
   rc 0 without a summary, rc != 0 without a summary, the timeout and
   the missing binary. The 0.34 observation outcome adds three cells: a
-  reached observation passes, the auto-checked warning line passes, and
+  reached observation passes, the auto-checked warning line passes and
   the unreached driven observation is the QL004 red (a failed run
   carrying the finding, never a run error - the rc-keyed verdict of the
   rule; the classifier-mirror cells carry the rc-zero arms
@@ -426,10 +426,10 @@ them are pinned in the shapes here:
   `i_marker_is_not_a_binding`, `i_refused_disclosed`).
 - The coverage-horizon registry has its own group: the live registry fails
   on exactly the unowned classes (the debt clock - `run`, plain `def` and `action`), a row removed while its class is
-  unowned fails, and an incoherent row (a discharge without an owner, or an
+  unowned fails and an incoherent row (a discharge without an owner, or an
   undischarged owner-nil row) fails. The owner-verification assertions have four cells: an
   invented owner code fails, a real-but-wrong check (QL001 on `run`) fails, an
-  evidence-free discharge fails, and a correctly-evidenced retired row passes.
+  evidence-free discharge fails and a correctly-evidenced retired row passes.
   The horizon lint binary is the same check run from CI.
 - The mutants double as regression fixtures: each planted mutation is
   a defect class the mirrored tests must catch on the implementation

@@ -1,8 +1,10 @@
 # quint-audit
 
+Part of the Mimosa Grove family of formal verification tools.
+
 A deterministic linter for Quint specifications. `quint-audit` reads an
 existing `.qnt` file, decodes quint's own parse IR into typed OCaml
-structures, and reports structural findings. No LLM is involved. No
+structures and reports structural findings. No LLM is involved. No
 `quint verify` is invoked.
 
 [https://mimosagrove.tech](https://mimosagrove.tech/orchard/quint-audit/)
@@ -24,10 +26,12 @@ and a stable JSON document. quint-audit has been built for CI.
 
 ## Why it exists
 
-`quint verify` answers "does an invariant break within N steps?". It is deterministic and does not make a judgement about whether the specification is well built. If an action skips a
-variable, a tautological invariant, a dead branch or a witness is missing:
-none of these is a model-checking question. A spec can verify green and
-still be vacuous or unmaintainable. `quint-audit` asks the build-discipline
+`quint verify` answers "does an invariant break within N steps?". It is
+deterministic and does not make a judgement about whether the
+specification is well built. Consider an action that skips a variable, a
+tautological invariant, a dead branch or a missing witness. None of these
+is a model-checking question. A spec can verify green and still be
+vacuous or unmaintainable. `quint-audit` asks the build-discipline
 questions.
 
 The Quint LLM kit's review is a model's judgement on one spec at a time; quint-audit
@@ -70,9 +74,62 @@ replacement.
    discipline: `passed` requires a completed run - exit code 0 with the
    run's own success summary, or (on quint 0.34) an observation outcome at
    exit 0; `failed` requires exit nonzero and failure evidence - the
-   failure summary, the `[not observed]` observation red, or an
+   failure summary, the `[not observed]` observation red or an
    auto-checked invariant; everything else is `did-not-run` and exit 2. A
-   timeout is not a pass. Under 0.34 the init runs drive `--no-invariant`,
+   timeout is not a pass. A run that quint refuses with QNT501 because a
+   quantifier ranges over an unbounded domain records an explicit skip row.
+   The row reads
+   `observation skipped: unbounded quantifier, QNT501, <name>`. The skip is
+   per declaration. The row appears only when the refusal's line and column
+   fall inside that declaration's transitive body span in the refusal's
+   own file. The tie reads spans the audit recomputes
+   from the source indices against the file's own bytes. Containment is
+   decided on the real text layout. quint's map ends a multi-line body's
+   span past its closing brace, so the map's own end position is not the
+   basis. The excerpt text is not read, so a
+   multi-line body, a type annotation or a shared source line ties the same
+   way. A location inside two candidate spans is ambiguous and fails
+   closed, so the run keeps its failure. A location binds only within its
+   own file, so a refusal from another file keeps the run's failure. The
+   transitive body follows the declaration's provenance. The
+   unbounded-quantifier scan resolves a parameter or binder name through
+   the environment bindings on its path. Each binding is a resolution
+   path, and a repeated name drops only that path. The scan continues
+   with the remaining bindings, so a swapped-parameter chain resolves to
+   its real declaration. A chain with no surviving path is a true cycle
+   and carries no unboundedness verdict. A supplied
+   invariant composed in an imported module reaches the unbounded
+   quantifier its own module declares, through any number of import hops.
+   A qualified reference resolves through the declaring module's import
+   binding. A reference resolves in the declaring module's own symbol
+   table first. A declaration outside the audited module then resolves
+   through the declaring module's provenance walk, with the audited unit's
+   name scope as fallback. A shadowing name in the audited module
+   therefore does not erase the imported declaration's skip row. A drive
+   refused by another declaration's unbounded quantifier keeps the run's
+   failure. An unbounded observation is the exception: its body carries the
+   non-enumerable quantifier. Its drive takes the named skip row even when
+   the source line is shared with a sibling declaration.
+   A refusal location inside two candidate spans is ambiguous: the
+   accounting fallback awards no row, and the run states the ambiguity and
+   keeps its failure. The row is an info finding and never
+   fails the run.
+   The run's summary counts the skip rows. A skip row alone leaves the
+   run at exit 0. Every other observation failure still fails the run.
+   An unbounded `observation` declaration that quint auto-checks at init
+   makes the init run fail with QNT501. The auditor records
+   `init observation auto-check skipped: unbounded quantifier, QNT501, <name>`
+   and proceeds to the auditor's own drives. Action coverage that cannot run
+   because of the same refusal records
+   `action coverage skipped: unbounded quantifier, QNT501, <name>`.
+   The init row uses the same location tie: the refusal location must fall
+   inside exactly one unit observation declaration's span, in the refusal's
+   own file. A location outside every observation span or inside two spans
+   fails closed. Any other init failure still fails the run, including a
+   QNT501 refusal that falls inside no `observation` declaration of the
+   audited unit.
+   Under 0.34 the init
+   runs drive `--no-invariant`,
    so a failing auto-checked invariant of the audited unit is QL010's own
    finding, never a false QL007. QL010 asks its own init run with the
    auto-check enabled, independently of the witness candidates and of
@@ -83,8 +140,7 @@ replacement.
 ## Install
 
 The opam package is
-[`quint-audit`](https://github.com/ocaml/opam-repository/tree/master/packages/quint-audit).
-Version 0.2.2 is in the opam repository:
+[`quint-audit`](https://github.com/ocaml/opam-repository/tree/master/packages/quint-audit):
 
 ```sh
 opam install quint-audit
@@ -240,7 +296,10 @@ counts. On IR runs (`lint`), the `findings` array and `summary` are
 byte-identical across runs on the same input; `parse_ms` is a
 wall-clock field and varies. A sampled run (`full`) is reproducible
 only with an explicit `--seed`; without one, sampled findings vary
-between runs by design.
+between runs by design. A QNT501 skip row is an `info` finding. The
+summary's `info` count carries it. The summary's `skipped` field counts
+skipped check rows across all modules (deferred, requires-run and
+out-of-scope rows), not the QNT501 skip rows.
 The JSON contract is part of the product: CI gates parse it, not the
 human text.
 
@@ -293,7 +352,10 @@ Differentiator checks
 ```
 
 - A row shows a pass, a warn count, a fail count or a state in words:
-  `deferred`, `skipped`. A skipped row is never shown as a pass.
+  `deferred`, `skipped`. A skipped row is never shown as a pass. An
+  observation skip row is an info coverage note with the exact receipt text.
+  A skip row is a stated limitation: the receipt names the declaration
+  that was not checked.
 - `Top issues` lists findings as
   `check source:line:col message (suggestion)`. The suggestion is a
   hint, never a patch.
@@ -398,6 +460,13 @@ and gets a `skipped` step-reachability row, not a pass.
 | QL010 | an invariant of the audited unit that is false at the initial state, naming the invariant and, when it is imported, its declaring module (and quoting the state when the driven counterexample prints one) | LLM kit checklist | fail | fix the init state or the invariant |
 | QL011 | an invariant violated after some action, naming the action, the invariant and the state. Sampled, per the wording rules above | LLM kit checklist | fail | fix the action or the invariant; stress-test with `quint run` |
 
+Any run-driving check skips a declaration when quint refuses the run with a
+non-enumerable set (QNT501). The skip names the declaration and states the
+reason. It is an info finding, so it never changes the exit code.
+A declared `observation` auto-check refused with QNT501 at init records the
+init skip row, and the audit proceeds to its own drives. Action coverage
+that cannot run for the same reason records a named skip row.
+
 QL004 zero counts are ambiguous by construction: zero also covers a
 false `init`, a deadlock and a not-evaluated witness. The report says
 so; a zero is never read as proof of a dead witness. The kit's
@@ -443,11 +512,11 @@ retired only when a check that asks the class the property question
 exists and the horizon is discharged with the discharging check and
 date in the row itself. The lint verifies every owner and discharge
 claim: the check must be registered, must own the row's class for the
-property question, and the discharge date must be a calendar date.
+property question and the discharge date must be a calendar date.
 
 The row grammar is strict and fails closed: a field is a row-item key,
 a quoted value is never re-read for field names, a field name with no
-value, a repeated field name or an unclosed value is malformed, and
+value, a repeated field name or an unclosed value is malformed and
 `:horizon` must be non-empty. A malformed registry is exit 2, never a
 partial parse.
 
@@ -463,6 +532,27 @@ partial parse.
   conclusive. Absence of a counterexample is never reported as a proof,
   and the run count, max steps, backend and seed print with every
   sampled result.
+- **Non-enumerable quantifiers are not checked.** An `observation`
+  declaration or a supplied `--invariant` name whose quantifier spans a
+  non-enumerable set takes a named skip row. The row appears only when the
+  QNT501 refusal's location falls inside that declaration's span, in the
+  refusal's own file. The spans are recomputed from the source indices
+  against the file's own bytes. A location inside two candidate spans is
+  ambiguous and fails closed. The init row and the accounting fallback read the
+  same location tie. The init row ties to the one unit observation span
+  that contains the refusal. The accounting fallback awards no row when
+  the refusal falls inside two candidate spans, and the run states the
+  ambiguity. An unbounded observation whose drive another unbounded
+  quantifier refuses still takes its own row, unless the refusal falls
+  inside two candidate spans. A supplied name's closure
+  follows its declaring module across imports, through any number of hops.
+  A declaration outside the audited module resolves through its own
+  provenance before the audited unit's name scope. A shadowing name of
+  the audited unit does not erase the row. The scan resolves parameter
+  and binder chains per path. A repeated name drops that path and the
+  remaining bindings continue. A true cycle carries no unboundedness
+  verdict. A QNT501 whose location falls inside no such declaration
+  reports the failure unchanged.
 - **The per-action witness verdict is deferred.** QL004 reports witness
   presence and dead witnesses from trace counts. Whether each major
   action has a witness is not decided structurally, and the sampled
@@ -503,11 +593,11 @@ partial parse.
 
 ## Verification
 
-- **A 228-test suite** (`dune test`): fixture pairs for every check
+- **A 612-test suite** (`opam exec -- dune test`): fixture pairs for every check
   (a violating fixture and a clean fixture), decoder refusal cells for
   every schema class the decoder models and every class it refuses,
-  plus exit-code fixtures for 0, 1 and 2. 228 cells run under quint
-  0.34.0; under 0.33.1 the fifteen 0.34-only cells skip, so 213 run.
+  plus exit-code fixtures for 0, 1 and 2. 612 cells run under quint
+  0.34.0; under 0.33.1 the sixty-two 0.34-only cells skip, so 550 run.
 - **The published quint-corpus repository of real Quint files**
   ([Mimosa-Grove/quint-corpus](https://github.com/Mimosa-Grove/quint-corpus))
   holds 75 entries. 47 first-party, 18 third-party (ChonkyBFT,

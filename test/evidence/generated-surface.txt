@@ -1,0 +1,334 @@
+check-row	lib/finding.ml	QL001	name=thin actions	mode=ir	string=QL001
+check-row	lib/finding.ml	QL002	name=enums over strings	mode=ir	string=QL002
+check-row	lib/finding.ml	QL003	name=record grouping	mode=ir	string=QL003
+check-row	lib/finding.ml	QL004	name=witnesses present & per-action	mode=ir+run	string=QL004
+check-row	lib/finding.ml	QL005	name=right abstraction	mode=heur	string=QL005
+check-row	lib/finding.ml	QL006	name=non-trivial invariants	mode=ir	string=QL006
+check-row	lib/finding.ml	QL007	name=init assigns all vars	mode=ir+run	string=QL007
+check-row	lib/finding.ml	QL008	name=var assignment per action	mode=ir	string=QL008
+check-row	lib/finding.ml	QL009	name=step exists & complete	mode=ir	string=QL009
+check-row	lib/finding.ml	QL010	name=invariants hold at init	mode=run	string=QL010
+check-row	lib/finding.ml	QL011	name=no counterexample after acts	mode=run	string=QL011
+check-row	lib/finding.ml	QP001	name=literal-false property	mode=ir	string=QP001
+check-row	lib/finding.ml	QP002	name=state-reading pure def	mode=ir	string=QP002
+check-row	lib/finding.ml	QP005	name=coverage rows	mode=ir	string=QP005
+check-row	lib/finding.ml	all_checks	QL001,QL002,QL003,QL004,QL005,QL006,QL007,QL008,QL009,QL010,QL011,QP001,QP002,QP005
+check-row	lib/finding.ml	severity	Fail=fail;Warn=warn;Info=info
+cli-flag	bin/quint_audit_cli.ml	arg	fail_on_arg	flags=--fail-on	kind=opt	type=enum	values=fail,warn;default=fail
+cli-flag	bin/quint_audit_cli.ml	arg	format_arg	flags=--format	kind=opt	type=enum	values=human,json;default=human
+cli-flag	bin/quint_audit_cli.ml	arg	invariant_arg	flags=--invariant	kind=opt_all	type=string	default=[]
+cli-flag	bin/quint_audit_cli.ml	arg	max_samples_arg	flags=--max-samples	kind=opt	type=int	default=10
+cli-flag	bin/quint_audit_cli.ml	arg	max_steps_arg	flags=--max-steps	kind=opt	type=int	default=20
+cli-flag	bin/quint_audit_cli.ml	arg	quint_arg	flags=--quint	kind=opt	type=string	default=none
+cli-flag	bin/quint_audit_cli.ml	arg	run_timeout_arg	flags=--run-timeout	kind=opt	type=float	default=120.0
+cli-flag	bin/quint_audit_cli.ml	arg	seed_arg	flags=--seed	kind=opt	type=string	default=none
+cli-flag	bin/quint_audit_cli.ml	arg	spec_arg	flags=	kind=required-pos	type=string	pos=0
+cli-flag	bin/quint_audit_cli.ml	command-name	quint-audit
+cli-flag	bin/quint_audit_cli.ml	group	lint_cmd,full_cmd
+cli-flag	bin/quint_audit_cli.ml	main-exit	exit (contract_exit code)
+cli-flag	bin/quint_audit_cli.ml	quint-default	quint
+cli-flag	bin/quint_audit_cli.ml	subcommand-name	full_cmd	full
+cli-flag	bin/quint_audit_cli.ml	subcommand-name	lint_cmd	lint
+cli-flag	bin/quint_audit_cli.ml	subcommand-terms	full_cmd	full	spec_arg,format_arg,fail_on_arg,quint_arg,max_samples_arg,max_steps_arg,seed_arg,run_timeout_arg,invariant_arg
+cli-flag	bin/quint_audit_cli.ml	subcommand-terms	lint_cmd	lint	spec_arg,format_arg,fail_on_arg,quint_arg
+cli-flag	bin/quint_audit_cli.ml	term-err	2
+drive-layer	lib/finding.ml	QL004	name=witnesses present & per-action	mode=ir+run
+drive-layer	lib/finding.ml	QL007	name=init assigns all vars	mode=ir+run
+drive-layer	lib/finding.ml	QL010	name=invariants hold at init	mode=run
+drive-layer	lib/finding.ml	QL011	name=no counterexample after acts	mode=run
+drive-layer	lib/run_checks.ml	QL004	function=action_coverage
+drive-layer	lib/run_checks.ml	QL004	function=check_observation_drive
+drive-layer	lib/run_checks.ml	QL004	function=check_witnesses
+drive-layer	lib/run_checks.ml	QL007	function=run
+drive-layer	lib/run_checks.ml	QL010	function=auto_check_at_init
+drive-layer	lib/run_checks.ml	QL010	function=auto_invariant_attributions
+drive-layer	lib/run_checks.ml	QL010	function=check_hold_at_init
+drive-layer	lib/run_checks.ml	QL010	function=run
+drive-layer	lib/run_checks.ml	QL011	function=check_after_actions
+drive-layer	lib/run_checks.ml	QL011	function=run
+drive-layer	lib/run_checks.ml	QL011	function=sample_note
+exit-path	bin/horizon_lint.ml	lint-exits	2,2,0,1
+exit-path	bin/horizon_lint.ml	main-exit	match code with 123 | 124 | 125 -> 2 | code -> code)
+exit-path	bin/horizon_lint.ml	term-err	2
+exit-path	bin/quint_audit_cli.ml	contract-exit	match code with 123 | 124 | 125 -> 2 | code -> code
+exit-path	bin/quint_audit_cli.ml	exit-contract	0
+exit-path	bin/quint_audit_cli.ml	exit-contract	1
+exit-path	bin/quint_audit_cli.ml	exit-contract	2
+exit-path	bin/quint_audit_cli.ml	full	ok=exit_code	error=2
+exit-path	bin/quint_audit_cli.ml	lint	ok=exit_code	error=2
+exit-path	bin/quint_audit_cli.ml	main-exit	contract_exit
+exit-path	bin/quint_audit_cli.ml	term-err	2
+exit-path	lib/analysis.ml	error-exit	2
+exit-path	lib/report.ml	make-exit-code	exit_code = if exceeds then 1 else 0;
+ql-message	lib/run_checks.ml	action_coverage	#1	QL004 action coverage
+ql-message	lib/run_checks.ml	action_coverage	#10	partial ITF evidence: analysed %d of %d sampled trace files (%d states)
+ql-message	lib/run_checks.ml	action_coverage	#11	refused %d ITF state entries as shells (not state reads); the accepted states were analysed
+ql-message	lib/run_checks.ml	action_coverage	#12	init
+ql-message	lib/run_checks.ml	action_coverage	#13	step
+ql-message	lib/run_checks.ml	action_coverage	#14	action `%s` was not exercised in %d sampled traces (analysed %d of %d ITF trace files, %d states; sampled coverage, not proof of unreachability)
+ql-message	lib/run_checks.ml	action_coverage	#15	raise --max-samples/--max-steps or gate the action
+ql-message	lib/run_checks.ml	action_coverage	#2	the sampled coverage run did not complete
+ql-message	lib/run_checks.ml	action_coverage	#3	the sampled coverage run failed; action coverage is unknown
+ql-message	lib/run_checks.ml	action_coverage	#4	QL004 action coverage
+ql-message	lib/run_checks.ml	action_coverage	#5	the coverage run wrote no ITF evidence; action coverage was not analysed
+ql-message	lib/run_checks.ml	action_coverage	#6	QL004 action coverage
+ql-message	lib/run_checks.ml	action_coverage	#7	the coverage ITF evidence for trace %d could not be decoded (%s); action coverage was not analysed
+ql-message	lib/run_checks.ml	action_coverage	#8	QL004 action coverage
+ql-message	lib/run_checks.ml	action_coverage	#9	the coverage ITF evidence carried no observed states (read %d ITF trace files, 0 states); action coverage was not analysed
+ql-message	lib/run_checks.ml	action_coverage_skip_message	#1	action coverage skipped: unbounded quantifier, QNT501, %s
+ql-message	lib/run_checks.ml	auto_check_at_init	#1	QL010 auto-check
+ql-message	lib/run_checks.ml	auto_check_at_init	#2	the declared-invariant auto-check run did not complete
+ql-message	lib/run_checks.ml	auto_check_at_init	#3	QL010 auto-check
+ql-message	lib/run_checks.ml	auto_check_at_init	#4	the declared-invariant auto-check run failed without naming a violated invariant: %s
+ql-message	lib/run_checks.ml	auto_check_at_init	#5	no error line
+ql-message	lib/run_checks.ml	auto_check_pass_message	#1	`%s`
+ql-message	lib/run_checks.ml	auto_check_pass_message	#2	`%s` (imported from %s)
+ql-message	lib/run_checks.ml	auto_check_pass_message	#3	`%s` (declaring module not resolved)
+ql-message	lib/run_checks.ml	auto_check_pass_message	#4	invariant %s holds
+ql-message	lib/run_checks.ml	auto_check_pass_message	#5	invariants %s hold
+ql-message	lib/run_checks.ml	auto_check_pass_message	#6	, 
+ql-message	lib/run_checks.ml	auto_check_pass_message	#7	 (auto-checked by quint %s)
+ql-message	lib/run_checks.ml	auto_check_pass_message	#8	
+ql-message	lib/run_checks.ml	auto_check_pass_message	#9	%s at the initial state%s
+ql-message	lib/run_checks.ml	auto_check_wording	#1	declared invariant `%s` is violated at the initial state (auto-checked by quint %s)
+ql-message	lib/run_checks.ml	auto_check_wording	#2	invariant `%s` (imported from %s) is violated at the initial state (auto-checked by quint %s)
+ql-message	lib/run_checks.ml	auto_check_wording	#3	an invariant of the audited unit is violated at the initial state (auto-checked by quint %s): %s
+ql-message	lib/run_checks.ml	auto_invariant_attributions	#1	fix the init action or the invariant
+ql-message	lib/run_checks.ml	auto_invariant_attributions	#2	fix the init action or the invariant
+ql-message	lib/run_checks.ml	check_after_actions	#1	no `--invariant` declaration was supplied; QL011 was not evaluated
+ql-message	lib/run_checks.ml	check_after_actions	#10	an invariant run did not complete
+ql-message	lib/run_checks.ml	check_after_actions	#2	QL011
+ql-message	lib/run_checks.ml	check_after_actions	#3	the invariant run for `%s` did not execute: %s
+ql-message	lib/run_checks.ml	check_after_actions	#4	after action `%s`
+ql-message	lib/run_checks.ml	check_after_actions	#5	after an action (name not attributed)
+ql-message	lib/run_checks.ml	check_after_actions	#6	invariant `%s` is violated %s: %s
+ql-message	lib/run_checks.ml	check_after_actions	#7	invariant `%s` (imported from %s) is violated %s: %s
+ql-message	lib/run_checks.ml	check_after_actions	#8	this is a sampled counterexample, not a proof
+ql-message	lib/run_checks.ml	check_after_actions	#9	QL011
+ql-message	lib/run_checks.ml	check_hold_at_init	#1	
+ql-message	lib/run_checks.ml	check_hold_at_init	#10	an invariant run at init did not complete
+ql-message	lib/run_checks.ml	check_hold_at_init	#2	no `--invariant` declaration was supplied; QL010 was not evaluated
+ql-message	lib/run_checks.ml	check_hold_at_init	#3	
+ql-message	lib/run_checks.ml	check_hold_at_init	#4	QL010
+ql-message	lib/run_checks.ml	check_hold_at_init	#5	the invariant run for `%s` did not execute: %s
+ql-message	lib/run_checks.ml	check_hold_at_init	#6	invariant `%s` is false at the initial state: %s
+ql-message	lib/run_checks.ml	check_hold_at_init	#7	invariant `%s` (imported from %s) is false at the initial state: %s
+ql-message	lib/run_checks.ml	check_hold_at_init	#8	fix the init action or the invariant
+ql-message	lib/run_checks.ml	check_hold_at_init	#9	QL010
+ql-message	lib/run_checks.ml	check_observation_drive	#1	QL004 observations
+ql-message	lib/run_checks.ml	check_observation_drive	#10	zero also covers a false init, no executed step and a deadlock; check the init run first
+ql-message	lib/run_checks.ml	check_observation_drive	#2	the observation run did not complete (timeout, crash or empty output)
+ql-message	lib/run_checks.ml	check_observation_drive	#3	QL004 observations
+ql-message	lib/run_checks.ml	check_observation_drive	#4	the observation run for `%s` did not execute: the refusal location falls inside two candidate spans (ambiguous tie fails closed)
+ql-message	lib/run_checks.ml	check_observation_drive	#5	QL004 observations
+ql-message	lib/run_checks.ml	check_observation_drive	#6	the observation run for `%s` did not execute: %s
+ql-message	lib/run_checks.ml	check_observation_drive	#7	no error line
+ql-message	lib/run_checks.ml	check_observation_drive	#8	no observation count reported for `%s`
+ql-message	lib/run_checks.ml	check_observation_drive	#9	observation `%s` was reached in 0 of %d sampled traces (dead or not evaluated)
+ql-message	lib/run_checks.ml	check_witnesses	#1	no state-reading val or observation declaration can serve as a witness
+ql-message	lib/run_checks.ml	check_witnesses	#10	witness `%s` was reached in 0 of %d sampled traces (dead or not evaluated)
+ql-message	lib/run_checks.ml	check_witnesses	#11	zero also covers a false init, no executed step and a deadlock; check the init run first
+ql-message	lib/run_checks.ml	check_witnesses	#2	add a `val` over the model state; a witness counts how many sampled traces reach it
+ql-message	lib/run_checks.ml	check_witnesses	#3	init did not establish a state; witness trace counts were not sampled
+ql-message	lib/run_checks.ml	check_witnesses	#4	QL004 witnesses
+ql-message	lib/run_checks.ml	check_witnesses	#5	the witness run did not complete (timeout, crash or empty output)
+ql-message	lib/run_checks.ml	check_witnesses	#6	the witness run failed: %s
+ql-message	lib/run_checks.ml	check_witnesses	#7	[violation]
+ql-message	lib/run_checks.ml	check_witnesses	#8	no failure summary
+ql-message	lib/run_checks.ml	check_witnesses	#9	no witness count reported for `%s`
+ql-message	lib/run_checks.ml	classify_init_text	#1	Runtime error
+ql-message	lib/run_checks.ml	classify_init_text	#2	Invariant violated
+ql-message	lib/run_checks.ml	classify_init_text	#3	init returns false
+ql-message	lib/run_checks.ml	classify_init_text	#4	init returns false (counterexample print crashed)
+ql-message	lib/run_checks.ml	declaration_shape	#1	import
+ql-message	lib/run_checks.ml	declaration_shape	#10	pure def
+ql-message	lib/run_checks.ml	declaration_shape	#11	action
+ql-message	lib/run_checks.ml	declaration_shape	#12	temporal
+ql-message	lib/run_checks.ml	declaration_shape	#13	run
+ql-message	lib/run_checks.ml	declaration_shape	#14	def
+ql-message	lib/run_checks.ml	declaration_shape	#15	invariant
+ql-message	lib/run_checks.ml	declaration_shape	#16	observation
+ql-message	lib/run_checks.ml	declaration_shape	#17	declaration
+ql-message	lib/run_checks.ml	declaration_shape	#18	 with parameters
+ql-message	lib/run_checks.ml	declaration_shape	#2	instance
+ql-message	lib/run_checks.ml	declaration_shape	#3	export
+ql-message	lib/run_checks.ml	declaration_shape	#4	assume
+ql-message	lib/run_checks.ml	declaration_shape	#5	const
+ql-message	lib/run_checks.ml	declaration_shape	#6	var
+ql-message	lib/run_checks.ml	declaration_shape	#7	type
+ql-message	lib/run_checks.ml	declaration_shape	#8	val
+ql-message	lib/run_checks.ml	declaration_shape	#9	pure val
+ql-message	lib/run_checks.ml	dedupe_ql010	#1	%s|%d|%d|%s
+ql-message	lib/run_checks.ml	domain_unbounded	#1	Nat
+ql-message	lib/run_checks.ml	domain_unbounded	#2	Int
+ql-message	lib/run_checks.ml	hostability_reason	#1	init
+ql-message	lib/run_checks.ml	hostability_reason	#2	its `init` is a %s declaration, not an action
+ql-message	lib/run_checks.ml	hostability_reason	#3	its audited unit has no `init` action
+ql-message	lib/run_checks.ml	hostability_usage	#1	`--invariant=%s` cannot be evaluated: module `%s` cannot host an invariant \\n     run (%s)
+ql-message	lib/run_checks.ml	init_detail	#1	error: Runtime error
+ql-message	lib/run_checks.ml	init_detail	#2	init raised a runtime error
+ql-message	lib/run_checks.ml	init_detail	#3	init returns false
+ql-message	lib/run_checks.ml	init_evidence	#1	QL007 init
+ql-message	lib/run_checks.ml	init_evidence	#2	the level-1 run crashed but the level-0 run reports success; the init verdict is ambiguous
+ql-message	lib/run_checks.ml	init_evidence	#3	QL007 init
+ql-message	lib/run_checks.ml	init_evidence	#4	the init run did not complete (timed_out=%b, output=%d bytes)
+ql-message	lib/run_checks.ml	init_evidence	#5	Runtime error
+ql-message	lib/run_checks.ml	init_evidence	#6	Invariant violated
+ql-message	lib/run_checks.ml	init_evidence	#7	init returns false
+ql-message	lib/run_checks.ml	init_observation_skip_message	#1	init observation auto-check skipped: unbounded quantifier, QNT501, %s
+ql-message	lib/run_checks.ml	invariant_decl	#1	`--invariant=%s` names declaration `%s` (%s); only a nullary `val` or `invariant` with a body can be evaluated as an invariant
+ql-message	lib/run_checks.ml	invariant_decl	#2	`--invariant=%s` names no invariant of the audited unit
+ql-message	lib/run_checks.ml	invariant_decls	#1	invariant declaration
+ql-message	lib/run_checks.ml	is_init_action	#1	init
+ql-message	lib/run_checks.ml	itf_paths	#1	.itf.json
+ql-message	lib/run_checks.ml	namespace_lookup	#1	*
+ql-message	lib/run_checks.ml	observation_skip_message	#1	observation skipped: unbounded quantifier, QNT501, %s
+ql-message	lib/run_checks.ml	quantifier_unbounded	#1	forall
+ql-message	lib/run_checks.ml	quantifier_unbounded	#2	exists
+ql-message	lib/run_checks.ml	run	#1	audited unit
+ql-message	lib/run_checks.ml	run	#10	init
+ql-message	lib/run_checks.ml	run	#11	init raises an error: %s
+ql-message	lib/run_checks.ml	run	#12	init did not establish a state; this run-driving check was not evaluated
+ql-message	lib/run_checks.ml	run	#2	`export %s` in module `%s` names no module of this program
+ql-message	lib/run_checks.ml	run	#3	invariant declaration
+ql-message	lib/run_checks.ml	run	#4	module `%s` cannot host an invariant run (%s); this run-driving \\n            check was not evaluated here
+ql-message	lib/run_checks.ml	run	#5	no supplied `--invariant` name resolves in the audited unit's scope; \\n         this run-driving check was not evaluated here
+ql-message	lib/run_checks.ml	run	#6	
+ql-message	lib/run_checks.ml	run	#7	make the init action return true and assign every var
+ql-message	lib/run_checks.ml	run	#8	init
+ql-message	lib/run_checks.ml	run	#9	init does not establish a state: %s
+ql-message	lib/run_checks.ml	run_error_line	#1	[error]
+ql-message	lib/run_checks.ml	sample_note	#1	, seed %s
+ql-message	lib/run_checks.ml	sample_note	#2	
+ql-message	lib/run_checks.ml	sample_note	#3	run-driving sample: backend %s, max-samples %d, max-steps %d%s (sampled, not a proof)
+ql-message	lib/run_checks.ml	state_text	#1	
+ql-message	lib/run_checks.ml	state_text	#2	(state not printed)
+ql-message	lib/run_checks.ml	tmp_prefix	#1	quint-audit-itf-
+ql-message	lib/run_checks.ml	tmp_prefix	#2	.json
+ql-message	lib/run_checks.ml	unit_closure	#1	
+ql-message	lib/run_checks.ml	unit_closure	#2	*
+ql-message	lib/run_checks.ml	unqualified_import_name	#1	*
+ql-message	lib/run_checks.ml	version_label	#1	%d.%d
+ql-message	lib/run_checks.ml	version_label	#2	the observed release
+ql-result-row	lib/checks.ml	check_coverage_rows	#1	decl_finding	QP005	Info
+ql-result-row	lib/checks.ml	check_enums_over_strings	#1	expr_finding	QL002	Warn
+ql-result-row	lib/checks.ml	check_init_assignments	#1	module_finding	QL007	Fail
+ql-result-row	lib/checks.ml	check_init_assignments	#2	decl_finding	QL007	Info
+ql-result-row	lib/checks.ml	check_init_assignments	#3	decl_finding	QL007	Fail
+ql-result-row	lib/checks.ml	check_init_assignments	#4	decl_finding	QL007	Fail
+ql-result-row	lib/checks.ml	check_literal_false_property	#1	expr_finding	QP001	Fail
+ql-result-row	lib/checks.ml	check_literal_false_property	#2	expr_finding	QP001	Fail
+ql-result-row	lib/checks.ml	check_literal_false_property	#3	expr_finding	QP001	Info
+ql-result-row	lib/checks.ml	check_non_trivial_invariants	#1	expr_finding	QL006	Info
+ql-result-row	lib/checks.ml	check_non_trivial_invariants	#2	decl_finding	QL006	Warn
+ql-result-row	lib/checks.ml	check_non_trivial_invariants	#3	expr_finding	QL006	Info
+ql-result-row	lib/checks.ml	check_non_trivial_invariants	#4	decl_finding	QL006	Warn
+ql-result-row	lib/checks.ml	check_non_trivial_invariants	#5	decl_finding	QL006	Warn
+ql-result-row	lib/checks.ml	check_non_trivial_invariants	#6	decl_finding	QL006	Fail
+ql-result-row	lib/checks.ml	check_record_grouping	#1	decl_finding	QL003	Warn
+ql-result-row	lib/checks.ml	check_state_reading_pure_def	#1	node_finding	QP002	Fail
+ql-result-row	lib/checks.ml	check_state_reading_pure_def	#2	decl_finding	QP002	Info
+ql-result-row	lib/checks.ml	check_step_complete	#1	module_finding	QL009	Warn
+ql-result-row	lib/checks.ml	check_step_complete	#2	decl_finding	QL009	Info
+ql-result-row	lib/checks.ml	check_step_complete	#3	decl_finding	QL009	Warn
+ql-result-row	lib/checks.ml	check_step_complete	#4	decl_finding	QL009	Warn
+ql-result-row	lib/checks.ml	check_thin_actions	#1	decl_finding	QL001	Info
+ql-result-row	lib/checks.ml	check_thin_actions	#2	decl_finding	QL001	Warn
+ql-result-row	lib/checks.ml	check_thin_actions	#3	expr_finding	QL001	Warn
+ql-result-row	lib/checks.ml	check_thin_actions	#4	expr_finding	QL001	Warn
+ql-result-row	lib/checks.ml	check_thin_actions	#5	expr_finding	QL001	Info
+ql-result-row	lib/checks.ml	check_thin_actions	#6	expr_finding	QL001	Warn
+ql-result-row	lib/checks.ml	check_var_per_action	#1	decl_finding	QL008	Info
+ql-result-row	lib/checks.ml	check_var_per_action	#2	decl_finding	QL008	Info
+ql-result-row	lib/checks.ml	check_var_per_action	#3	decl_finding	QL008	Warn
+ql-result-row	lib/run_checks.ml	action_coverage	#1	decl_finding	QL004	Info
+ql-result-row	lib/run_checks.ml	action_coverage	#2	module_finding	QL004	Warn
+ql-result-row	lib/run_checks.ml	action_coverage	#3	module_finding	QL004	Info
+ql-result-row	lib/run_checks.ml	action_coverage	#4	module_finding	QL004	Info
+ql-result-row	lib/run_checks.ml	action_coverage	#5	decl_finding	QL004	Warn
+ql-result-row	lib/run_checks.ml	auto_check_at_init	#1	decl_finding	QL010	Info
+ql-result-row	lib/run_checks.ml	auto_invariant_attributions	#1	decl_finding	QL010	Fail
+ql-result-row	lib/run_checks.ml	auto_invariant_attributions	#2	module_finding	QL010	Fail
+ql-result-row	lib/run_checks.ml	check_after_actions	#1	module_finding	QL011	Warn
+ql-result-row	lib/run_checks.ml	check_after_actions	#2	decl_finding	QL011	Info
+ql-result-row	lib/run_checks.ml	check_after_actions	#3	decl_finding	QL011	Fail
+ql-result-row	lib/run_checks.ml	check_hold_at_init	#1	module_finding	QL010	Warn
+ql-result-row	lib/run_checks.ml	check_hold_at_init	#2	module_finding	QL010	Info
+ql-result-row	lib/run_checks.ml	check_hold_at_init	#3	decl_finding	QL010	Info
+ql-result-row	lib/run_checks.ml	check_hold_at_init	#4	decl_finding	QL010	Fail
+ql-result-row	lib/run_checks.ml	check_observation_drive	#1	decl_finding	QL004	Info
+ql-result-row	lib/run_checks.ml	check_observation_drive	#2	decl_finding	QL004	Info
+ql-result-row	lib/run_checks.ml	check_observation_drive	#3	decl_finding	QL004	Fail
+ql-result-row	lib/run_checks.ml	check_observation_drive	#4	decl_finding	QL004	Fail
+ql-result-row	lib/run_checks.ml	check_witnesses	#1	module_finding	QL004	Fail
+ql-result-row	lib/run_checks.ml	check_witnesses	#2	module_finding	QL004	Warn
+ql-result-row	lib/run_checks.ml	check_witnesses	#3	module_finding	QL004	Fail
+ql-result-row	lib/run_checks.ml	check_witnesses	#4	decl_finding	QL004	Fail
+ql-result-row	lib/run_checks.ml	check_witnesses	#5	decl_finding	QL004	Fail
+ql-result-row	lib/run_checks.ml	run	#1	decl_finding	QL007	Fail
+ql-result-row	lib/run_checks.ml	run	#2	module_finding	QL007	Fail
+ql-result-row	lib/run_checks.ml	run	#3	decl_finding	QL007	Info
+ql-result-row	lib/run_checks.ml	run	#4	module_finding	dynamic	Warn
+ql-result-row	lib/run_checks.ml	run	#5	skipped_notes	QL010	dynamic
+ql-result-row	lib/run_checks.ml	run	#6	skipped_notes	QL011	dynamic
+ql-result-row	lib/run_checks.ml	sample_note	#1	module_finding	QL011	Info
+receipt-row	lib/run_checks.ml	action-coverage-skip	action coverage skipped: unbounded quantifier, QNT501, %s
+receipt-row	lib/run_checks.ml	init-skip	init observation auto-check skipped: unbounded quantifier, QNT501, %s
+receipt-row	lib/run_checks.ml	observation-skip	observation skipped: unbounded quantifier, QNT501, %s
+report-row	lib/report.ml	section	1	Structural (vs the build discipline)	QL001,QL002,QL003,QL004,QL005,QL006
+report-row	lib/report.ml	section	2	Runtime	QL007,QL008,QL009,QL010,QL011
+report-row	lib/report.ml	section	3	Differentiator checks	QP001,QP002,QP005
+report-row	lib/report.ml	skip-reason	QL004	skipped (requires run)
+report-row	lib/report.ml	skip-reason	QL005	deferred
+report-row	lib/report.ml	skip-reason	QL007	skipped (requires run)
+report-row	lib/report.ml	skip-reason	QL009	skipped (out of scope: module defined outside the analysed spec)
+report-row	lib/report.ml	skip-reason	QL010	skipped (requires run)
+report-row	lib/report.ml	skip-reason	QL011	skipped (requires run)
+report-row	lib/report.ml	skip-reason	default	skipped
+report-row	lib/report.ml	skipped_checks	run=QL005	lint=QL004,QL005,QL007,QL010,QL011
+report-row	lib/report.ml	status	Pass=pass;Warn=warn;Fail=fail;Skipped=skipped
+resolution-shape	lib/run_checks.ml	closure_items	own-table	if Symbols.mem tbl.Symbols.by_name resolved then
+resolution-shape	lib/run_checks.ml	closure_items	provenance	(namespace_lookup ctx ~visited:[] decl_module resolved)
+resolution-shape	lib/run_checks.ml	closure_items	qualified-branch	Option.map snd (qualified_target ctx decl_module name)
+resolution-shape	lib/run_checks.ml	closure_items	resolution-order	own-table>provenance>unit-scope
+resolution-shape	lib/run_checks.ml	closure_items	unit-scope	else if Hashtbl.mem scope_tbl resolved then
+resolution-shape	lib/run_checks.ml	namespace_lookup	export-target	match resolved_export_target ~declared m target with
+resolution-shape	lib/run_checks.ml	namespace_lookup	import-edge	match unqualified_import_name d with
+resolution-shape	lib/run_checks.ml	namespace_lookup	named-reexport	| Some exported -> String.equal exported name
+resolution-shape	lib/run_checks.ml	namespace_lookup	walk-1	| Some t -> namespace_lookup ctx ~visited t name))
+resolution-shape	lib/run_checks.ml	namespace_lookup	walk-2	| Some t -> namespace_lookup ctx ~visited t name))
+resolution-shape	lib/run_checks.ml	namespace_lookup	wildcard-reexport	| Some "*" -> true
+resolution-shape	lib/run_checks.ml	qualified_target	alias-binding	(match resolved_export_target ~declared m qualifier with
+resolution-shape	lib/run_checks.ml	qualified_target	member-provenance	| Some t -> namespace_lookup ctx ~visited:[] t member))
+resolution-shape	lib/run_checks.ml	qualified_target	split	match split_qualified_name raw with
+resolution-shape	lib/run_checks.ml	resolved_export_target	alias-precedence	match aliased_module_name m target with
+resolution-shape	lib/run_checks.ml	resolved_export_target	module-fallback	| None -> if declared target then Some target else None
+resolution-shape	lib/run_checks.ml	unit_closure	reexport-named	String.equal e.unit_declaration.Ir.name exported)
+resolution-shape	lib/run_checks.ml	unit_closure	reexport-target	match resolved_export_target ~declared m target with
+resolution-shape	lib/run_checks.ml	unit_closure	reexport-wildcard	| Some "*" -> inner
+resolution-shape	lib/run_checks.ml	unit_closure	unqualified-import	match unqualified_import_name d with
+resolution-shape	lib/run_checks.ml	unqualified_import_name	import-wildcard	| Ir.NonSubject (Ir.Import { proto_name; def_name = Some "*"; _ }) ->
+resolution-shape	lib/run_checks.ml	unqualified_import_name	instance-wildcard	| Ir.NonSubject (Ir.Instance { proto_name; qualified_name = None }) ->
+summary-field	lib/report.ml	check-entry	findings
+summary-field	lib/report.ml	check-entry	id
+summary-field	lib/report.ml	check-entry	mode
+summary-field	lib/report.ml	check-entry	module
+summary-field	lib/report.ml	check-entry	name
+summary-field	lib/report.ml	check-entry	status
+summary-field	lib/report.ml	dedup	emitted
+summary-field	lib/report.ml	dedup	removed
+summary-field	lib/report.ml	dedup	reported
+summary-field	lib/report.ml	report	checks
+summary-field	lib/report.ml	report	dedup
+summary-field	lib/report.ml	report	exit
+summary-field	lib/report.ml	report	findings
+summary-field	lib/report.ml	report	modules
+summary-field	lib/report.ml	report	quint
+summary-field	lib/report.ml	report	sources
+summary-field	lib/report.ml	report	spec
+summary-field	lib/report.ml	report	summary
+summary-field	lib/report.ml	report	tool
+summary-field	lib/report.ml	summary	fail
+summary-field	lib/report.ml	summary	info
+summary-field	lib/report.ml	summary	skipped
+summary-field	lib/report.ml	summary	warn

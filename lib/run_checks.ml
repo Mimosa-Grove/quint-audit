@@ -368,6 +368,550 @@ let invariant_decls ctx names =
 
 let run_failed stage reason = Error (Analysis.Run_failed { stage; reason })
 
+(* The explicit skip row for a declaration quint cannot observe because its
+   quantifier ranges over an unbounded domain (QNT501 non-enumerable). It is
+   an Info coverage note: visible in the report and counted in the summary,
+   never a pass claim and never a failure. *)
+let observation_skip_message name =
+  Printf.sprintf "observation skipped: unbounded quantifier, QNT501, %s" name
+
+(* The init-layer skip row: the declared-observation auto-check at init is
+   refused with QNT501 because a quantifier ranges over an unbounded domain.
+   The receipt names the observation; the row is an Info coverage note,
+   counted in the summary, never a silent pass. *)
+let init_observation_skip_message name =
+  Printf.sprintf
+    "init observation auto-check skipped: unbounded quantifier, QNT501, %s"
+    name
+
+let action_coverage_skip_message name =
+  Printf.sprintf "action coverage skipped: unbounded quantifier, QNT501, %s"
+    name
+
+(* A source location compared as (line, column), both 0-based, matching
+   the positions quint's source map emits. The refusal location is 1-based
+   in quint's output, so the conversion subtracts one first. *)
+let position_le (a : Ir.position) (b : Ir.position) =
+  a.Ir.line < b.Ir.line
+  || (a.Ir.line = b.Ir.line && a.Ir.column <= b.Ir.column)
+
+(* The 0-based line and column of a byte index in [text]. quint's map ends
+   a multi-line node's span at the start line plus the byte count, which
+   overshoots the closing brace's column by every earlier line's length, so
+   the tie recomputes both positions from the source indices against the
+   file's own bytes (the computed-span basis, README step 5). *)
+let real_position ~text index =
+  let limit = String.length text in
+  let index = if index > limit then limit else if index < 0 then 0 else index in
+  let rec go i line line_start =
+    if i >= index then { Ir.line = line; column = index - line_start; index }
+    else if String.unsafe_get text i = '\n' then go (i + 1) (line + 1) (i + 1)
+    else go (i + 1) line line_start
+  in
+  go 0 0 0
+
+(* The file a span names: the entry's text travels in the program, an
+   imported file is read fresh, and an unreadable file certifies nothing. *)
+let source_text_of ctx file =
+  if String.equal file (spec_path ctx) then
+    Some ctx.Checks.program.Ir.source_text
+  else try Some (Quint_parse.read_file file) with Sys_error _ -> None
+
+let location_in_span ~get_text ~path ~line ~column (span : Ir.span)
+    (file : string) =
+  String.equal file path
+  &&
+  match get_text file with
+  | None -> false
+  | Some text ->
+      let pos = { Ir.line = line - 1; column = column - 1; index = 0 } in
+      let start = real_position ~text span.Ir.start_pos.Ir.index in
+      let end_pos = real_position ~text span.Ir.end_pos.Ir.index in
+      position_le start pos && position_le pos end_pos
+
+(* The full extent of a declaration: from its name token to the end of its
+   body span. The refusal location falls inside this span when the
+   declaration carries the quantifier the refusal cites. *)
+let declaration_extent ctx (d : Ir.declaration) =
+  match d.Ir.body with
+  | None -> None
+  | Some body ->
+      let node = Ir.expr_id body in
+      (match Checks.span_of ctx node with
+      | None -> None
+      | Some body_span ->
+          Some
+            ( {
+                Ir.start_pos = d.Ir.decl_span.Ir.start_pos;
+                end_pos = body_span.Ir.end_pos;
+              },
+              Checks.source_of ctx node ))
+
+(* The unit observation declarations whose own extent contains the refusal
+   location. More than one means two candidate spans overlap and the tie is
+   ambiguous: fail closed. *)
+let unit_observation_span_matches ctx ~path ~line ~column =
+  let get_text = source_text_of ctx in
+  List.filter_map
+    (fun (e : unit_decl) ->
+      let d = e.unit_declaration in
+      if d.Ir.qualifier <> Some Ir.Observation then None
+      else
+        match declaration_extent ctx d with
+        | Some (span, file)
+          when location_in_span ~get_text ~path ~line ~column span file ->
+            Some d
+        | _ -> None)
+    (unit_scope ctx)
+
+(* The declared observation an init QNT501 refusal names: the one unit
+   observation whose own extent contains the refusal's location, in the
+   refusal's own file. The tie is shape-independent: the excerpt line is
+   never read, so a multi-line body, a type annotation or a shared source
+   line ties the same way. Zero or two containing spans fail closed: no
+   skip row and the init failure reports as before. *)
+let init_observation_skip ctx text =
+  match Runner.refusal_location text with
+  | Some (path, line_no, col_no) -> (
+      match (int_of_string_opt line_no, int_of_string_opt col_no) with
+      | Some line, Some column -> (
+          match unit_observation_span_matches ctx ~path ~line ~column with
+          | [ d ] -> Some d
+          | _ -> None)
+      | _ -> None)
+  | None -> None
+
+(* A qualified reference splits into its qualifier and member name. *)
+let split_qualified_name name =
+  let n = String.length name in
+  let rec find i last =
+    if i + 1 >= n then last
+    else if name.[i] = ':' && name.[i + 1] = ':' then find (i + 2) (Some i)
+    else find (i + 1) last
+  in
+  match find 0 None with
+  | None -> None
+  | Some i ->
+      Some (String.sub name 0 i, String.sub name (i + 2) (n - i - 2))
+
+(* The names a module's namespace provides for provenance: its own
+   declarations, then what its unqualified imports provide, then what its
+   re-exports provide. The walk follows imports and re-exports through any
+   number of hops, with a visited guard for cycles. *)
+let rec namespace_lookup ctx ~visited (m : Ir.module_) name =
+  if List.mem m.Ir.module_id visited then None
+  else
+    let visited = m.Ir.module_id :: visited in
+    let own =
+      List.find_opt
+        (fun (d : Ir.declaration) ->
+          String.equal d.Ir.name name
+          && match d.Ir.kind with Ir.NonSubject _ -> false | _ -> true)
+        m.Ir.declarations
+    in
+    match own with
+    | Some d -> Some (m, d)
+    | None -> (
+        let from_import =
+          List.find_map
+            (fun (d : Ir.declaration) ->
+              match unqualified_import_name d with
+              | None -> None
+              | Some target -> (
+                  match module_named ctx target with
+                  | None -> None
+                  | Some t -> namespace_lookup ctx ~visited t name))
+            m.Ir.declarations
+        in
+        match from_import with
+        | Some _ as found -> found
+        | None ->
+            let declared target = Option.is_some (module_named ctx target) in
+            List.find_map
+              (fun (d : Ir.declaration) ->
+                match d.Ir.kind with
+                | Ir.NonSubject
+                    (Ir.Export { proto_name = Some target; def_name }) -> (
+                    let exports_name =
+                      match def_name with
+                      | Some "*" -> true
+                      | Some exported -> String.equal exported name
+                      | None -> false
+                    in
+                    if not exports_name then None
+                    else
+                      match resolved_export_target ~declared m target with
+                      | None -> None
+                      | Some target_name -> (
+                          match module_named ctx target_name with
+                          | None -> None
+                          | Some t -> namespace_lookup ctx ~visited t name))
+                | _ -> None)
+              m.Ir.declarations)
+
+(* The declaration a qualified reference names: the qualifier resolves
+   through the declaring module's import bindings (a module name or an
+   import alias), then the member resolves in that module's namespace. *)
+let qualified_target ctx (m : Ir.module_) raw =
+  match split_qualified_name raw with
+  | None -> None
+  | Some (qualifier, member) ->
+      let declared target = Option.is_some (module_named ctx target) in
+      (match resolved_export_target ~declared m qualifier with
+      | None -> None
+      | Some target_name -> (
+          match module_named ctx target_name with
+          | None -> None
+          | Some t -> namespace_lookup ctx ~visited:[] t member))
+
+(* The unit declarations a drive's candidate transitively references, each
+   with its body span, the file the span sits in and the body itself. A
+   refusal site inside one of their body spans, in the same file, is the
+   candidate's own unbounded quantifier (a conjunct law the supplied name
+   composes, for example). The unit's auto-checked observations stay outside
+   the closure unless referenced, so a sibling's refusal keeps the run's
+   teeth.
+
+   A reference resolves in the declaring module's own symbol table first.
+   A declaration outside the audited module then resolves through the
+   declaring module's provenance walk through its imports and re-exports,
+   with the audited unit's name scope as fallback, so a shadowing name of
+   the audited unit never erases the declaring module's own law. A
+   declaration of the audited module resolves in its own symbol table and
+   then the audited unit's name scope. A qualified reference resolves
+   through the declaring module's import binding. The walk follows any
+   number of hops. *)
+type closure_item = {
+  cspan : Ir.span;
+  cfile : string;
+  cbody : Ir.expr option;
+  cmodule : Ir.module_;
+}
+
+let closure_items ctx (d : Ir.declaration) : closure_item list =
+  let seen = Hashtbl.create 8 in
+  let items = ref [] in
+  let scope_tbl = Hashtbl.create 16 in
+  List.iter
+    (fun (e : unit_decl) ->
+      Hashtbl.replace scope_tbl e.unit_declaration.Ir.name
+        e.unit_declaration)
+    (unit_scope ctx);
+  let decl_modules = Hashtbl.create 32 in
+  List.iter
+    (fun (m : Ir.module_) ->
+      List.iter
+        (fun (x : Ir.declaration) ->
+          Hashtbl.replace decl_modules x.Ir.decl_id m)
+        m.Ir.declarations)
+    ctx.Checks.program.Ir.modules;
+  let tables = Hashtbl.create 8 in
+  let own_table (m : Ir.module_) =
+    match Hashtbl.find_opt tables m.Ir.module_id with
+    | Some t -> t
+    | None ->
+        let t =
+          Symbols.build
+            ~resolution:ctx.Checks.program.Ir.resolution m
+        in
+        Hashtbl.replace tables m.Ir.module_id t;
+        t
+  in
+  let rec visit (decl : Ir.declaration) =
+    if Hashtbl.mem seen decl.Ir.decl_id then ()
+    else begin
+      Hashtbl.replace seen decl.Ir.decl_id ();
+      match decl.Ir.body with
+      | None -> ()
+      | Some body ->
+          let node = Ir.expr_id body in
+          let decl_module =
+            match Hashtbl.find_opt decl_modules decl.Ir.decl_id with
+            | Some m -> m
+            | None -> ctx.Checks.module_
+          in
+          (match Checks.span_of ctx node with
+          | Some span ->
+              items :=
+                {
+                  cspan = span;
+                  cfile = Checks.source_of ctx node;
+                  cbody = Some body;
+                  cmodule = decl_module;
+                }
+                :: !items
+          | None -> ());
+          let tbl = own_table decl_module in
+          let refs = Symbols.referenced body in
+          List.iter
+            (fun (name, id) ->
+              let resolved =
+                match
+                  Ir.IntMap.find_opt id ctx.Checks.program.Ir.resolution
+                with
+                | Some n -> n
+                | None -> name
+              in
+              let target =
+                match split_qualified_name name with
+                | Some _ ->
+                    Option.map snd (qualified_target ctx decl_module name)
+                | None ->
+                    if Symbols.mem tbl.Symbols.by_name resolved then
+                      match Symbols.find_opt tbl.Symbols.by_name resolved with
+                      | Some sym -> Some sym.Symbols.sym_decl
+                      | None -> None
+                    else if
+                      decl_module.Ir.module_id
+                      <> ctx.Checks.module_.Ir.module_id
+                    then (
+                      match
+                        Option.map snd
+                          (namespace_lookup ctx ~visited:[] decl_module resolved)
+                      with
+                      | Some _ as found -> found
+                      | None -> Hashtbl.find_opt scope_tbl resolved)
+                    else if Hashtbl.mem scope_tbl resolved then
+                      Hashtbl.find_opt scope_tbl resolved
+                    else None
+              in
+              match target with Some target_decl -> visit target_decl | None -> ())
+            refs.Symbols.refs
+    end
+  in
+  visit d;
+  !items
+
+(* The closure spans that contain the refusal location, in the refusal's
+   own file. [None] when the refusal carries no parsable location. *)
+let closure_refusal_matches ctx d text =
+  match Runner.refusal_location text with
+  | None -> None
+  | Some (path, line_no, col_no) -> (
+      match (int_of_string_opt line_no, int_of_string_opt col_no) with
+      | Some line, Some column ->
+          let get_text = source_text_of ctx in
+          Some
+            (List.filter
+               (fun (item : closure_item) ->
+                 location_in_span ~get_text ~path ~line ~column item.cspan
+                   item.cfile)
+               (closure_items ctx d))
+      | _ -> None)
+
+(* The skip row a drive earns: the QNT501 refusal points inside exactly one
+   of the drive's own declaration's transitive body spans, in the same file.
+   Quint's refusal cites the quantifier's `at <path>:<line>:<col>` location;
+   the location binds only within that file and that declaration's span
+   interior, so the tie reads both line and column. A location inside two
+   candidate spans is ambiguous and fails closed; a refusal outside every
+   span - another file, an unbounded sibling's auto-check refusing every run
+   in the unit - is every other observation failure: it keeps the run's
+   teeth. *)
+let drive_skip_refusal ctx d text =
+  match closure_refusal_matches ctx d text with
+  | None -> false
+  | Some matches -> List.length matches = 1
+
+(* A refusal location inside two candidate closure spans is ambiguous: the
+   tie fails closed and awards no skip row. *)
+let ambiguous_drive_refusal ctx d text =
+  match closure_refusal_matches ctx d text with
+  | None -> false
+  | Some matches -> List.length matches >= 2
+
+(* The non-enumerable quantifier scan: a quantifier application over the
+   integer domains (Nat, Int) in the expression tree, with the domain
+   resolved through the declaration's provenance. A pure val alias follows
+   its body, a parameterised pure def is instantiated with the call site's
+   arguments and a let binder or lambda parameter binds locally. Quint
+   refuses such a quantifier with QNT501 wherever it evaluates, so a
+   declaration whose transitive body carries one is unbounded by
+   construction. *)
+type domain_env = (string * Ir.expr option) list
+
+let resolve_value_decl ctx (m : Ir.module_) name =
+  let own =
+    List.find_opt
+      (fun (d : Ir.declaration) ->
+        String.equal d.Ir.name name
+        && match d.Ir.kind with Ir.NonSubject _ -> false | _ -> true)
+      m.Ir.declarations
+  in
+  match own with
+  | Some d -> Some (m, d)
+  | None -> (
+      match namespace_lookup ctx ~visited:[] m name with
+      | Some _ as found -> found
+      | None ->
+          List.find_map
+            (fun (e : unit_decl) ->
+              if String.equal e.unit_declaration.Ir.name name then
+                Some (e.unit_module, e.unit_declaration)
+              else None)
+            (unit_scope ctx))
+
+let resolved_node_name ctx id fallback =
+  match Ir.IntMap.find_opt id ctx.Checks.program.Ir.resolution with
+  | Some resolved -> resolved
+  | None -> fallback
+
+let instantiate_env env params args =
+  if List.length params <> List.length args then None
+  else
+    Some
+      (List.fold_left2
+         (fun env (p : Ir.param) arg ->
+           (p.Ir.param_name, Some arg) :: env)
+         env params args)
+
+(* The env-bound chain a name resolves to, followed to its terminal
+   expression. A parameter or let binder binds a name to the call site's
+   argument, and the argument can itself be a name bound in the same
+   environment, so the chain is followed by name. Each binding for a name
+   is a resolution path; the seen list is per path, so a repeated name drops
+   only that path and the lookup continues with the remaining bindings. A
+   chain with no surviving path is a cycle: it carries no unboundedness
+   verdict and the scan reports not-unbounded, the fail-closed direction. *)
+type env_bound =
+  | Bound of Ir.expr  (* a terminal non-name expression to scan *)
+  | Shadowed  (* bound in the env to no expression: it shadows module names *)
+  | Free of string  (* not in the env: the name's own resolution rules apply *)
+  | Cycle
+
+let env_bound_chain ctx env name =
+  let bindings_for n =
+    List.filter_map
+      (fun (k, v) -> if String.equal k n then Some v else None)
+      env
+  in
+  let rec go n seen =
+    match bindings_for n with
+    | [] -> Free n
+    | bindings -> try_bindings seen bindings
+  and try_bindings seen bindings =
+    match bindings with
+    | [] -> Cycle
+    | None :: _ ->
+        Shadowed
+        (* a lexical binder to no expression shadows the remaining bindings *)
+    | Some bound :: rest -> (
+        match bound with
+        | Ir.Name { id; name = n2; _ } ->
+            let n2 = resolved_node_name ctx id n2 in
+            if List.mem n2 seen then try_bindings seen rest
+            else (
+              match go n2 (n2 :: seen) with
+              | Cycle -> try_bindings seen rest
+              | other -> other)
+        | _ -> Bound bound)
+  in
+  go name [ name ]
+
+let rec quantifier_unbounded ctx ~visited ~env (m : Ir.module_)
+    (e : Ir.expr) =
+  match e with
+  | Ir.App { opcode = Ir.Other ("forall" | "exists"); args; _ } -> (
+      match args with
+      | domain :: rest ->
+          domain_unbounded ctx ~visited ~env m domain
+          || List.exists (quantifier_unbounded ctx ~visited ~env m) rest
+      | [] -> false)
+  | Ir.App { id; opcode = Ir.Other name; args; _ } -> (
+      let target =
+        match split_qualified_name name with
+        | Some _ -> qualified_target ctx m name
+        | None -> resolve_value_decl ctx m (resolved_node_name ctx id name)
+      in
+      match target with
+      | Some (m', d) when not (List.mem d.Ir.decl_id visited) -> (
+          let visited = d.Ir.decl_id :: visited in
+          match d.Ir.body with
+          | None ->
+              List.exists (quantifier_unbounded ctx ~visited ~env m) args
+          | Some body -> (
+              let call_env =
+                match instantiate_env env d.Ir.params args with
+                | Some e when d.Ir.params <> [] -> e
+                | _ -> env
+              in
+              quantifier_unbounded ctx ~visited ~env:call_env m' body
+              || List.exists (quantifier_unbounded ctx ~visited ~env m) args))
+      | _ -> List.exists (quantifier_unbounded ctx ~visited ~env m) args)
+  | Ir.App { args; _ } ->
+      List.exists (quantifier_unbounded ctx ~visited ~env m) args
+  | Ir.Lambda { params; body; _ } ->
+      let env =
+        List.fold_left
+          (fun env (p : Ir.param) -> (p.Ir.param_name, None) :: env)
+          env params
+      in
+      quantifier_unbounded ctx ~visited ~env m body
+  | Ir.Let { binder; binder_body; body; _ } ->
+      quantifier_unbounded ctx ~visited ~env m binder_body
+      || quantifier_unbounded ctx ~visited
+           ~env:((binder, Some binder_body) :: env) m body
+  | Ir.Name { id; name } -> (
+      let resolved = resolved_node_name ctx id name in
+      match env_bound_chain ctx env resolved with
+      | Bound bound -> quantifier_unbounded ctx ~visited ~env m bound
+      | Shadowed | Cycle | Free _ -> false)
+  | Ir.Str _ | Ir.Int _ | Ir.Bool _ | Ir.Unknown _ -> false
+
+and domain_unbounded ctx ~visited ~env (m : Ir.module_) (dom : Ir.expr) =
+  match dom with
+  | Ir.Name { id; name } -> (
+      let resolved = resolved_node_name ctx id name in
+      match env_bound_chain ctx env resolved with
+      | Bound bound -> domain_unbounded ctx ~visited ~env m bound
+      | Cycle | Shadowed -> false
+      | Free resolved ->
+          if String.equal resolved "Nat" || String.equal resolved "Int" then
+            true
+          else (
+            match resolve_value_decl ctx m resolved with
+            | Some (m', d) when not (List.mem d.Ir.decl_id visited) -> (
+                match d.Ir.body with
+                | Some body ->
+                    domain_unbounded ctx
+                      ~visited:(d.Ir.decl_id :: visited)
+                      ~env m' body
+                | None -> false)
+            | _ -> false))
+  | Ir.App { id; opcode = Ir.Other name; args; _ } -> (
+      let target =
+        match split_qualified_name name with
+        | Some _ -> qualified_target ctx m name
+        | None -> resolve_value_decl ctx m (resolved_node_name ctx id name)
+      in
+      match target with
+      | Some (m', d) when not (List.mem d.Ir.decl_id visited) -> (
+          let visited = d.Ir.decl_id :: visited in
+          match d.Ir.body with
+          | None -> false
+          | Some body -> (
+              match instantiate_env env d.Ir.params args with
+              | Some env when d.Ir.params <> [] ->
+                  quantifier_unbounded ctx ~visited ~env m' body
+              | _ -> domain_unbounded ctx ~visited ~env m' body))
+      | _ -> false)
+  | _ -> false
+
+(* The per-observation accounting: an observation whose own transitive body
+   carries the non-enumerable quantifier is unbounded. Quint reports one
+   QNT501 refusal per run - the first unbounded quantifier it evaluates -
+   so a second unbounded observation's drive is refused by the first one's
+   refusal. The row names the refused declaration anyway: the receipt is
+   true of it, and a bounded observation still keeps the run's teeth. *)
+let declaration_unbounded ctx d =
+  List.exists
+    (fun (item : closure_item) ->
+      match item.cbody with
+      | Some body ->
+          quantifier_unbounded ctx ~visited:[] ~env:[] item.cmodule body
+      | None -> false)
+    (closure_items ctx d)
+
 (* The reason a module's unit cannot host an invariant run - per-module truth,
    never a wording that is false for the module it describes. *)
 let hostability_reason ctx =
@@ -424,7 +968,11 @@ let program_provides ctx name =
 
 (* ---- QL007 RUN half ------------------------------------------------------ *)
 
-type init_state = Init_true | Init_false of string | Init_error of string
+type init_state =
+  | Init_true
+  | Init_false of string
+  | Init_error of string
+  | Init_observation_skipped of Ir.declaration
 
 let first_line_with text prefix =
   String.split_on_char '\n' text
@@ -447,12 +995,15 @@ let init_detail text =
       | Some _ -> "init raised a runtime error"
       | None -> "init returns false")
 
-let classify_init_text text =
-  if Runner.contains text "Runtime error" || Runner.has_qnt_error text then
-    Init_error (init_detail text)
-  else if Runner.contains text "Invariant violated" then
-    Init_false "init returns false"
-  else Init_false "init returns false (counterexample print crashed)"
+let classify_init_text ctx text =
+  match init_observation_skip ctx text with
+  | Some d -> Init_observation_skipped d
+  | None ->
+      if Runner.contains text "Runtime error" || Runner.has_qnt_error text
+      then Init_error (init_detail text)
+      else if Runner.contains text "Invariant violated" then
+        Init_false "init returns false"
+      else Init_false "init returns false (counterexample print crashed)"
 
 (* Under 0.34 the init run drives `--no-invariant`: an invariant of the
    audited unit auto-checked at init is the driven checks' fact (QL010), never
@@ -466,7 +1017,7 @@ let init_evidence options ctx ~no_invariant =
   let probe_zero () =
     let v0 = run 0 in
     match v0.Runner.verdict with
-    | Run_disc.Failed -> Ok (classify_init_text (Runner.output_text v0))
+    | Run_disc.Failed -> Ok (classify_init_text ctx (Runner.output_text v0))
     | Run_disc.Passed ->
         run_failed "QL007 init"
           "the level-1 run crashed but the level-0 run reports success; the init verdict is ambiguous"
@@ -482,8 +1033,10 @@ let init_evidence options ctx ~no_invariant =
   | Run_disc.Passed -> Ok Init_true
   | Run_disc.Failed ->
       let text = Runner.output_text v1 in
-      if Runner.contains text "Runtime error" || Runner.has_qnt_error text
-      then Ok (Init_error (init_detail text))
+      if
+        init_observation_skip ctx text <> None
+        || Runner.contains text "Runtime error" || Runner.has_qnt_error text
+      then Ok (classify_init_text ctx text)
       else if Runner.contains text "Invariant violated" then
         Ok (Init_false "init returns false")
       else probe_zero ()
@@ -508,7 +1061,7 @@ let cleanup paths = List.iter (fun p -> try Sys.remove p with Sys_error _ -> ())
 (* The audited unit is the entry module plus its imports (README, Reading the
    report), so quint's auto-check can name an invariant the module under audit
    does not declare. The attribution says where the declaration lives: the
-   module under audit, a module of the audited unit, or a name the unit's own
+   module under audit, a module of the audited unit or a name the unit's own
    IR cannot resolve. *)
 type attribution_scope = Local | Imported of string | Unresolved
 
@@ -608,7 +1161,7 @@ let unit_invariant_decls ctx =
     (unit_scope ctx)
 
 (* Where a QL010 pass row's declaration lives: the module under audit, an
-   unqualified import of the audited unit, or a name the unit's own IR cannot
+   unqualified import of the audited unit or a name the unit's own IR cannot
    resolve. The drive can only execute the first two, so a same-named
    declaration of any other program module is never the attribution; when the
    unit cannot resolve the name the row says so explicitly (README, the pass
@@ -708,13 +1261,23 @@ let auto_check_at_init options ctx ~drive_label =
       Ok ([], Runner.checked_invariant_names (Runner.output_text inv))
   | Run_disc.Failed -> (
       let text = Runner.output_text inv in
-      match auto_invariant_attributions ctx ~drive_label text with
-      | _ :: _ as attributed -> Ok (attributed, [])
-      | [] ->
-          run_failed "QL010 auto-check"
-            (Printf.sprintf
-               "the declared-invariant auto-check run failed without naming a violated invariant: %s"
-               (Option.value ~default:"no error line" (run_error_line text))))
+      match init_observation_skip ctx text with
+      | Some d ->
+          Ok
+            ( [
+                ( d.Ir.name,
+                  Checks.decl_finding ctx Finding.QL010 Finding.Info d
+                    (init_observation_skip_message d.Ir.name) None );
+              ],
+              [] )
+      | None -> (
+          match auto_invariant_attributions ctx ~drive_label text with
+          | _ :: _ as attributed -> Ok (attributed, [])
+          | [] ->
+              run_failed "QL010 auto-check"
+                (Printf.sprintf
+                   "the declared-invariant auto-check run failed without naming a violated invariant: %s"
+                   (Option.value ~default:"no error line" (run_error_line text)))))
 
 (* The sampled action-coverage run, shared by both drives: the ITF traces
    are decoded and every leaf action not observed in the sample is
@@ -731,13 +1294,22 @@ let action_coverage options ctx =
   | Run_disc.Did_not_run ->
       run_failed "QL004 action coverage"
         "the sampled coverage run did not complete"
-  | Run_disc.Failed ->
-      Ok
-        [
-          Checks.module_finding ctx Finding.QL004 Finding.Warn
-            "the sampled coverage run failed; action coverage is unknown"
-            None;
-        ]
+  | Run_disc.Failed -> (
+      let text = Runner.output_text coverage in
+      match init_observation_skip ctx text with
+      | Some d ->
+          Ok
+            [
+              Checks.decl_finding ctx Finding.QL004 Finding.Info d
+                (action_coverage_skip_message d.Ir.name) None;
+            ]
+      | None ->
+          Ok
+            [
+              Checks.module_finding ctx Finding.QL004 Finding.Warn
+                "the sampled coverage run failed; action coverage is unknown"
+                None;
+            ])
   | Run_disc.Passed ->
       let paths = itf_paths prefix options.pins.Runner.max_samples in
       if paths = [] then
@@ -881,7 +1453,30 @@ let check_observation_drive options ctx candidates =
             let counted =
               List.exists (fun (name, _, _) -> name = d.Ir.name) counts
             in
-            if (not counted) && run_error_line text <> None then
+            if (not counted) && drive_skip_refusal ctx d text then
+              go
+                (Checks.decl_finding ctx Finding.QL004 Finding.Info d
+                   (observation_skip_message d.Ir.name)
+                   None
+                :: acc)
+                rest
+            else if (not counted) && ambiguous_drive_refusal ctx d text then
+              run_failed "QL004 observations"
+                (Printf.sprintf
+                   "the observation run for `%s` did not execute: the refusal location falls inside two candidate spans (ambiguous tie fails closed)"
+                   d.Ir.name)
+            else if
+              (not counted)
+              && Runner.non_enumerable_refusal text <> None
+              && declaration_unbounded ctx d
+            then
+              go
+                (Checks.decl_finding ctx Finding.QL004 Finding.Info d
+                   (observation_skip_message d.Ir.name)
+                   None
+                :: acc)
+                rest
+            else if (not counted) && run_error_line text <> None then
               run_failed "QL004 observations"
                 (Printf.sprintf
                    "the observation run for `%s` did not execute: %s"
@@ -1074,7 +1669,15 @@ let check_hold_at_init options ctx invariants ~drive ~drive_label
           match inv.Runner.verdict with
           | Run_disc.Passed -> go acc ((declaring_module, d) :: passes) rest
           | Run_disc.Failed -> (
-              match run_error_line (Runner.output_text inv) with
+              let text = Runner.output_text inv in
+              if drive_skip_refusal ctx d text then
+                let finding =
+                  Checks.decl_finding ctx Finding.QL010 Finding.Info d
+                    (observation_skip_message d.Ir.name) None
+                in
+                go ((d.Ir.name, finding) :: acc) passes rest
+              else (
+              match run_error_line text with
               | Some line ->
                   run_failed "QL010"
                     (Printf.sprintf
@@ -1096,7 +1699,7 @@ let check_hold_at_init options ctx invariants ~drive ~drive_label
                     Checks.decl_finding ctx Finding.QL010 Finding.Fail d message
                       (Some "fix the init action or the invariant")
                   in
-                  go ((d.Ir.name, finding) :: acc) passes rest)
+                  go ((d.Ir.name, finding) :: acc) passes rest))
           | Run_disc.Did_not_run ->
               run_failed "QL010" "an invariant run at init did not complete")
     in
@@ -1141,14 +1744,22 @@ let check_after_actions options ctx invariants ~supplied_note =
         match inv.Runner.verdict with
         | Run_disc.Passed -> go acc rest
         | Run_disc.Failed -> (
-            match run_error_line (Runner.output_text inv) with
+            let text = Runner.output_text inv in
+            if drive_skip_refusal ctx d text then
+              let finding =
+                Checks.decl_finding ctx Finding.QL011 Finding.Info d
+                  (observation_skip_message d.Ir.name) None
+              in
+              go (finding :: acc) rest
+            else (
+            match run_error_line text with
             | Some line ->
                 run_failed "QL011"
                   (Printf.sprintf
                      "the invariant run for `%s` did not execute: %s"
                      d.Ir.name line)
             | None -> (
-                match List.rev (Runner.parse_states (Runner.output_text inv)) with
+                match List.rev (Runner.parse_states text) with
                 | (index, state) :: _ when index > 0 ->
                     let action =
                       match Runner.action_of_state state with
@@ -1170,7 +1781,7 @@ let check_after_actions options ctx invariants ~supplied_note =
                         (Some "this is a sampled counterexample, not a proof")
                     in
                     go (finding :: acc) rest
-                | _ -> go acc rest))
+                | _ -> go acc rest)))
         | Run_disc.Did_not_run ->
             run_failed "QL011" "an invariant run did not complete")
   in
@@ -1257,8 +1868,17 @@ let run options ctx =
     | Init_error detail ->
         init_finding (decl_of ctx "init")
           (Printf.sprintf "init raises an error: %s" detail)
+    | Init_observation_skipped d ->
+        [
+          Checks.decl_finding ctx Finding.QL007 Finding.Info d
+            (init_observation_skip_message d.Ir.name) None;
+        ]
   in
-  let init_ok = init = Init_true in
+  let init_ok =
+    match init with
+    | Init_true | Init_observation_skipped _ -> true
+    | Init_false _ | Init_error _ -> false
+  in
   let* witnesses =
     check_witnesses options ctx ~init_ok ~observation_drive:drive candidates
   in

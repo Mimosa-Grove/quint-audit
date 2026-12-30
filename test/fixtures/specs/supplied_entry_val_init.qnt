@@ -4,7 +4,7 @@
 // both pins). No module in the file has an `init` action, so the supplied
 // name is the contracted usage error naming the module that cannot host the
 // run and the reason - before the fix the audit read the val as hostable,
-// attempted the drive, and reported a QL007 row against the val
+// attempted the drive and reported a QL007 row against the val
 // declaration. Licence: AGPLv3 - see ../../LICENSE.
 module SuppliedEntryValInit {
   var x: int

@@ -22,7 +22,7 @@ type row = {
 (* ---------- the row grammar ---------- *)
 
 (* One token of a row: a field name at a row-item position, a quoted string
-    value, or a bare atom (`nil`, `true`, `false` - any other atom is rejected
+    value or a bare atom (`nil`, `true`, `false` - any other atom is rejected
     by the field rules). *)
 type token = Field of string | Str of string | Atom of string
 

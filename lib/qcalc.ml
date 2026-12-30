@@ -2,7 +2,7 @@
 
     The classifier decides a boolean property body over the connectives
     [and or not implies iff] (with [actionAll]/[actionAny] as and/or),
-    [eq]/[neq] by canonical subtree identity, and Boolean literals. Every
+    [eq]/[neq] by canonical subtree identity and Boolean literals. Every
     other subtree is an opaque free leaf. An unmodelled node kind, a
     malformed connective or more than [max_leaves] free leaves is a refusal,
     never a pass. See spec/qcalc.qnt and README.md (QP001).

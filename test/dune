@@ -10,6 +10,11 @@
   ../docs/coverage-horizons.jdn
   ../README.md
   ../lib/finding.ml
+  ../lib/run_checks.ml
+  ../lib/report.ml
+  ../lib/analysis.ml
   ../bin/quint_audit_cli.ml
+  ../bin/horizon_lint.ml
+  evidence/generated-surface.txt
   test_quint_audit.ml
   ../bin/quint_audit_cli.exe))

@@ -1,6 +1,8 @@
-# GitLab CI port of .github/workflows/ci.yml. One job: the suite is the
-# gate. quint is installed at the pinned version and its presence is asserted,
-# so the integration cells never skip silently.
+# GitLab CI port of .github/workflows/ci.yml. Three jobs: the coverage-horizon
+# debt clock, the suite and the specification gate. The suite installs and
+# asserts both pinned quint versions; the specification gate installs and
+# asserts quint 0.34.0 and JDK 21, then runs the in-tree spec lint and verify
+# cells.
 
 # tag pushes do not spawn pipelines - the branch pipeline on the same sha
 # is the release verification; the tag stays a pointer.
@@ -49,9 +51,9 @@ test:
     - sudo apt-get install -y -qq nodejs npm
     - export PATH="$(npm prefix -g)/bin:$PATH"
     # Runtime dependency: quint, two pinned versions. The suite resolves
-    # `quint` from PATH and its 15 version-gated cells skip below 0.34, so
-    # CI runs the suite TWICE - 0.34.0 first on PATH (228 run, 0 skips),
-    # then 0.33.1 (213 run, 15 skips). The pins move by a recorded
+    # `quint` from PATH and its 62 version-gated cells skip below 0.34, so
+    # CI runs the suite TWICE - 0.34.0 first on PATH (612 run, 0 skips),
+    # then 0.33.1 (550 run, 62 skips). The pins move by a recorded
     # commit, never silence.
     - sudo npm install -g @informalsystems/quint@0.33.1
     - sudo npm install --prefix "$HOME/quint034" @informalsystems/quint@0.34.0
@@ -62,13 +64,45 @@ test:
     - opam exec -- dune build
     # 0.34.0 side: every cell runs, none skips - the count asserts it.
     - PATH="$HOME/quint034/node_modules/.bin:$PATH" opam exec -- dune runtest --force > /tmp/suite-034.log 2>&1
-    - grep -q "228 tests" /tmp/suite-034.log
-    # 0.33.1 side: the fifteen 0.34-only cells skip, the rest run.
+    - grep -q "612 tests" /tmp/suite-034.log
+    # 0.33.1 side: the sixty-two 0.34-only cells skip, the rest run.
     - opam exec -- dune runtest --force > /tmp/suite-033.log 2>&1
-    - grep -q "213 tests" /tmp/suite-033.log
+    - grep -q "550 tests" /tmp/suite-033.log
   artifacts:
     when: on_failure
     expire_in: 1 week
     paths:
       - _build/log
       - _build/default/test/_build/_tests
+
+# The specification gate: the in-tree spec set (spec/qcalc.qnt,
+# spec/rundisc.qnt and spec/irdecode.qnt) passes the built CLI's lint and
+# the bounded verify cells recorded in spec/README.md. The planted mutants
+# under spec/mutants/ are not in the gate set.
+spec-gate:
+  stage: test
+  image: ocaml/opam:debian-12-ocaml-5.3
+  before_script:
+    - git config --global --add safe.directory "$CI_PROJECT_DIR"
+    - sudo apt-get update -qq
+    - sudo apt-get install -y -qq nodejs npm gpg curl
+    - export PATH="$(npm prefix -g)/bin:$PATH"
+    # Apalache 0.62.4 is compiled for Java 21 and Debian bookworm ships 17,
+    # so the JDK comes from the Adoptium repository.
+    - curl -fsSL 'https://packages.adoptium.net/artifactory/api/gpg/key/public' | sudo gpg --dearmor -o /etc/apt/trusted.gpg.d/adoptium.gpg
+    - echo "deb https://packages.adoptium.net/artifactory/deb bookworm main" | sudo tee /etc/apt/sources.list.d/adoptium.list > /dev/null
+    - sudo apt-get update -qq
+    - sudo apt-get install -y -qq --no-install-recommends temurin-21-jre
+    - java -version 2>&1 | grep -q 'version "21\.'
+    - sudo npm install -g @informalsystems/quint@0.34.0
+    - test "$(quint --version)" = "0.34.0"
+    - opam install . --deps-only --with-test --yes
+  script:
+    - opam exec -- dune build
+    - |
+      for spec in qcalc rundisc irdecode; do
+        ./_build/default/bin/quint_audit_cli.exe lint --fail-on=warn "spec/$spec.qnt"
+      done
+    - quint verify spec/irdecode.qnt --invariant=i_contract --max-steps=2
+    - quint verify spec/qcalc.qnt --invariants i_exhaustive i_sound_true i_sound_false i_refuse_unknown i_eq_identity i_new_kinds_are_subjects i_no_non_property_subject i_admission_requires_nullary i_plain_val_forms_admitted i_coverage_exemption_is_admission i_void_is_a_fail --max-steps=2
+    - quint verify spec/rundisc.qnt --invariants i_total i_passed_requires_proof i_failed_requires_proof i_no_verdict i_timeout i_init_pass_requires_rust i_ts_pass_not_evidence i_init_error_both i_unpinned_not_evidence i_warning_no_violation_passes i_observation_rc_keyed i_observation_verdict_rc_keyed i_autoinv_never_init_false i_drive_keyed_on_version i_ql004_red_is_a_finding --max-steps=2

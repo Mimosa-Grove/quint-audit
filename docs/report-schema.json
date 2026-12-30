@@ -81,7 +81,7 @@
         "fail": {"type": "integer", "minimum": 0},
         "warn": {"type": "integer", "minimum": 0},
         "info": {"type": "integer", "minimum": 0},
-        "skipped": {"type": "integer", "minimum": 0, "description": "Skipped check rows across all modules: deferred, requires-run, and out-of-scope rows."}
+        "skipped": {"type": "integer", "minimum": 0, "description": "Skipped check rows across all modules: deferred, requires-run and out-of-scope rows."}
       }
     },
     "exit": {

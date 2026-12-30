@@ -10,7 +10,7 @@
     The disclosed classes: a gated property qualifier that reads a
     parameter ([pure def], [invariant], [observation]), every non-property
     qualifier ([run], a plain [def], [action] - the horizon registry's debt
-    entries), an unknown qualifier, and a never-seen declaration kind. The
+    entries), an unknown qualifier and a never-seen declaration kind. The
     rows never affect the exit code. The known non-subject kinds (const,
     var, typedef, import, instance, assume) and an unqualified [def] are
     recorded as owed rows in the READMEs, not emitted (the spec set's

@@ -111,7 +111,7 @@ let actions ctx =
    as a free name, not a module-local declaration, so the tautology classifier
    would count it as no state reference and report a false tautology. The
    exclusion is scoped to that shape: a parameterised plain val, a
-   parameterised Temporal, and a pure def whose parameters are unused are
+   parameterised Temporal and a pure def whose parameters are unused are
    reported like their nullary forms. *)
 let parameter_referenced (d : Ir.declaration) =
   Coverage_rows.reads_a_parameter d
@@ -135,7 +135,7 @@ let type_is_bool (e : Ir.expr) =
   | _ -> false
 
 (* The proposition opcodes are the existing IR constructors: the five
-   connectives, equality, and the integer comparisons that produce a boolean.
+   connectives, equality and the integer comparisons that produce a boolean.
    A boolean literal is a proposition too; a string, set or integer literal is
    not. *)
 let is_proposition_opcode = function

@@ -2,7 +2,7 @@
 // core. It states what a decoded IR must satisfy, not how lib/ir_decode.ml is
 // written: the source-map contract (per-span source identity, per-source
 // module extent), the declaration-kind contract (reporting subjects versus
-// carried non-subjects, and the invariant census guard), and the two
+// carried non-subjects, and the invariant census guard) and the two
 // report-health properties the decode contract pins.
 //
 // Every invariant is traceable to a measured IR: a corpus of 67 real
@@ -27,7 +27,7 @@
 // core. It states what a decoded IR must satisfy, not how lib/ir_decode.ml is
 // written: the source-map contract (per-span source identity, per-source
 // module extent), the declaration-kind contract (reporting subjects versus
-// carried non-subjects, and the invariant census guard), and the two
+// carried non-subjects, and the invariant census guard) and the two
 // report-health properties the decode contract pins.
 //
 // Every invariant is traceable to a measured IR: a corpus of 67 real
@@ -361,7 +361,7 @@ module irdecode {
       { kind: KIND_DEF, hasName: true, hasQualifier: true, qualifier: QUAL_INVARIANT, hasBody: true, hasAssumption: false, nullary: false },
       { kind: KIND_DEF, hasName: true, hasQualifier: true, qualifier: QUAL_OBSERVATION, hasBody: true, hasAssumption: false, nullary: false },
       // The two qualifiers `run` and plain `def`, in both arities: each draws
-      // a coverage row with no owner (R-5, R-6).
+      // a coverage row with no owner.
       { kind: KIND_DEF, hasName: true, hasQualifier: true, qualifier: QUAL_RUN, hasBody: true, hasAssumption: false, nullary: true },
       { kind: KIND_DEF, hasName: true, hasQualifier: true, qualifier: QUAL_RUN, hasBody: true, hasAssumption: false, nullary: false },
       { kind: KIND_DEF, hasName: true, hasQualifier: true, qualifier: QUAL_PLAIN, hasBody: true, hasAssumption: false, nullary: true },
@@ -624,7 +624,7 @@ module irdecode {
     coverageRequired({ kind: KIND_DEF, hasName: true, hasQualifier: true, qualifier: QUAL_ACTION, hasBody: true, hasAssumption: false, nullary: true }))
   run r_action_parameterised_requires_coverage = all { tick' = 0 }.expect(
     coverageRequired({ kind: KIND_DEF, hasName: true, hasQualifier: true, qualifier: QUAL_ACTION, hasBody: true, hasAssumption: false, nullary: false }))
-  // The ruled cells (R-2 to R-6): a gated qualifier that reads a parameter
+  // The coverage-row cells: a gated qualifier that reads a parameter
   // draws a row, and so does each qualifier no check enumerates, in either
   // arity.
   run r_parameterised_puredef_requires_coverage = all { tick' = 0 }.expect(

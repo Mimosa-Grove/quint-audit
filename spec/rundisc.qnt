@@ -136,9 +136,9 @@ module rundisc {
   // summary (the 0.34 observation shapes). A killed run (rc none) never
   // completed, and is never a pass. `failed` requires rc nonzero and
   // failure evidence: the run's own failure summary, an observation outcome
-  // (the `[not observed]` QL004 red), or an auto-checked-invariant failure
+  // (the `[not observed]` QL004 red) or an auto-checked-invariant failure
   // (the `Invariant violated` line). Everything else - the masked-crash
-  // shape, a timeout, a kill with no observation line, and any run whose
+  // shape, a timeout, a kill with no observation line and any run whose
   // own proof summary is missing - is `did-not-run`. Contradictory
   // observables (a summary claimed on empty output) are refused, never
   // passed.
@@ -245,7 +245,7 @@ module rundisc {
   // The version class of a parsed version. V_033 names the 0.33 witness
   // band: every parsed release before 0.34 takes the 0.33 surface (0.33.1
   // is the only pre-0.34 release in the support window). V_034 is the 0.34
-  // line, V_LATER every later release, and V_UNKNOWN is reserved for an
+  // line, V_LATER every later release and V_UNKNOWN is reserved for an
   // absent or unparseable string.
   pure def versionClass(v: Ver): str =
     if (not(v.parsed)) V_UNKNOWN
@@ -411,7 +411,7 @@ module rundisc {
 
   // The domain claims are checkable facts, not prose: the stated 288-cell
   // cross product, the completeness of every rc x observation row, the
-  // membership of every named shape, and the inhabited branches of the
+  // membership of every named shape and the inhabited branches of the
   // invariants (a domain row outside the universe leaves an invariant
   // vacuous there).
   run r_fact_universe_size = all { facts' = f_clean_pass }.expect(
@@ -517,7 +517,7 @@ module rundisc {
 
   // I-FAILED-REQUIRES-PROOF: failed needs rc != 0 AND failure evidence -
   // the run's own failure summary, an observation outcome (the `[not
-  // observed]` red), or an auto-checked-invariant failure. A nonzero exit
+  // observed]` red) or an auto-checked-invariant failure. A nonzero exit
   // with no failure evidence is did-not-run, never failed.
   val i_failed_requires_proof = FactUniverse.forall(f =>
     and {

@@ -94,6 +94,81 @@ let first_qnt_error_line text =
 
 let has_qnt_error text = Option.is_some (first_qnt_error_line text)
 
+(* The QNT501 non-enumerable-set refusal: quint's simulator cannot enumerate
+   an unbounded domain such as `Nat.forall`. The first QNT-coded error line
+   must be a QNT501 whose message names the non-enumerable set. *)
+let non_enumerable_refusal text =
+  match first_qnt_error_line text with
+  | Some line when contains line "QNT501" && contains line "non-enumerable" ->
+      Some line
+  | _ -> None
+
+let all_digits s =
+  String.length s > 0
+  && String.for_all (fun c -> c >= '0' && c <= '9') s
+
+(* The file, line and column of a quint location line
+   (`at <path>:<line>:<col>`): the path is the text between the `at ` lead
+   and the line separator. A refusal's location binds only within the
+   declaration span it falls in, in the file the refusal cites, so the
+   skip-row matcher reads all three. *)
+let location_path_line_col line =
+  let text = String.trim line in
+  if not (String.starts_with ~prefix:"at " text) then None
+  else
+    match String.rindex_opt text ':' with
+    | None -> None
+    | Some col_sep ->
+        let col =
+          String.sub text (col_sep + 1) (String.length text - col_sep - 1)
+        in
+        if not (all_digits col) then None
+        else
+          let before = String.sub text 0 col_sep in
+          match String.rindex_opt before ':' with
+          | None -> None
+          | Some line_sep when line_sep >= 3 ->
+              let line_no =
+                String.sub before (line_sep + 1)
+                  (String.length before - line_sep - 1)
+              in
+              if all_digits line_no then
+                Some (String.sub text 3 (line_sep - 3), line_no, col)
+              else None
+          | _ -> None
+
+(* The refusal's shape: the refusal line, its `at <path>:<line>:<col>`
+   location line and the next non-blank line, parsed by [parse_excerpt].
+   The location parser is a parameter: the line-only shape and the
+   file-and-line shape share the walk. [None] when the shape does not hold. *)
+let refusal_shape_loc parse_location parse_excerpt text =
+  match non_enumerable_refusal text with
+  | None -> None
+  | Some error_line ->
+      let lines = String.split_on_char '\n' text in
+      let rec drop_blanks = function
+        | line :: rest when String.trim line = "" -> drop_blanks rest
+        | rest -> rest
+      in
+      let rec find = function
+        | [] -> None
+        | line :: rest when String.equal (String.trim line) error_line -> (
+            match drop_blanks rest with
+            | location :: excerpt :: _ ->
+                Some (parse_location location, parse_excerpt excerpt)
+            | _ -> None)
+        | _ :: rest -> find rest
+      in
+      find lines
+
+(* The file, line and column the refusal points at, when the shape holds
+   far enough to carry a location line. The path is quint's own citation,
+   in the form the parse's source map records. *)
+let refusal_location text =
+  match refusal_shape_loc location_path_line_col (fun _ -> None) text with
+  | Some (Some (path, line_no, col_no), _) -> Some (path, line_no, col_no)
+  | _ -> None
+
 let success_marker = "[ok] No violation found"
 
 let failure_markers =
@@ -105,7 +180,7 @@ let failure_markers =
   ]
 
 (* The 0.34 observation-outcome lines: a reached driven observation, the
-   unreached driven observation (rc nonzero, the QL004 red), and the
+   unreached driven observation (rc nonzero, the QL004 red) and the
    auto-checked observation warning line (rc 0). The `[ok]` summary stays
    the success summary; the warning line is an observation outcome, never a
    success summary. *)

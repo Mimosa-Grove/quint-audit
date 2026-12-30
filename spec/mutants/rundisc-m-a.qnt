@@ -52,7 +52,7 @@ module rundisc {
   // The classifier: `passed` requires rc 0 AND the run's own success
   // summary on non-empty output; `failed` requires rc != 0 AND the run's
   // own failure summary on non-empty output; everything else - the
-  // masked-crash shape, a timeout, a kill (rc none), and any run whose own
+  // masked-crash shape, a timeout, a kill (rc none) and any run whose own
   // proof summary is missing - is `did-not-run`. Contradictory
   // observables (a summary claimed on empty output) are refused, never
   // passed.
