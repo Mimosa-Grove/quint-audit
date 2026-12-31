@@ -58,84 +58,42 @@ replacement.
 
 ## How it works
 
-1. `quint-audit` reads the spec bytes. A non-ASCII source is refused with
-   the first offending byte offset. The source map indices are UTF-16
-   code units; a non-ASCII character shifts every later span, so spans
-   would stop naming the bytes they report.
-2. It runs `quint parse --out <ir.json> --source-map <map.json>` under a
-   60 s timeout. A parse failure is exit 2, never a lint report.
-3. A typed decoder validates every consumed IR field. A malformed IR is
-   a decode failure naming the JSON field path. The decoder never
-   substitutes a default for a consumed field. Unknown IR node kinds are
-   preserved: a check that needs one reports an `info` coverage gap,
-   never a pass.
-4. The IR checks run per module. Name resolution is module-local.
-5. In `full`, the run-driving checks sample traces under a three-state
-   discipline: `passed` requires a completed run - exit code 0 with the
-   run's own success summary, or (on quint 0.34) an observation outcome at
-   exit 0; `failed` requires exit nonzero and failure evidence - the
-   failure summary, the `[not observed]` observation red or an
-   auto-checked invariant; everything else is `did-not-run` and exit 2. A
-   timeout is not a pass. A run that quint refuses with QNT501 because a
-   quantifier ranges over an unbounded domain records an explicit skip row.
-   The row reads
-   `observation skipped: unbounded quantifier, QNT501, <name>`. The skip is
-   per declaration. The row appears only when the refusal's line and column
-   fall inside that declaration's transitive body span in the refusal's
-   own file. The tie reads spans the audit recomputes
-   from the source indices against the file's own bytes. Containment is
-   decided on the real text layout. quint's map ends a multi-line body's
-   span past its closing brace, so the map's own end position is not the
-   basis. The excerpt text is not read, so a
-   multi-line body, a type annotation or a shared source line ties the same
-   way. A location inside two candidate spans is ambiguous and fails
-   closed, so the run keeps its failure. A location binds only within its
-   own file, so a refusal from another file keeps the run's failure. The
-   transitive body follows the declaration's provenance. The
-   unbounded-quantifier scan resolves a parameter or binder name through
-   the environment bindings on its path. Each binding is a resolution
-   path, and a repeated name drops only that path. The scan continues
-   with the remaining bindings, so a swapped-parameter chain resolves to
-   its real declaration. A chain with no surviving path is a true cycle
-   and carries no unboundedness verdict. A supplied
-   invariant composed in an imported module reaches the unbounded
-   quantifier its own module declares, through any number of import hops.
-   A qualified reference resolves through the declaring module's import
-   binding. A reference resolves in the declaring module's own symbol
-   table first. A declaration outside the audited module then resolves
-   through the declaring module's provenance walk, with the audited unit's
-   name scope as fallback. A shadowing name in the audited module
-   therefore does not erase the imported declaration's skip row. A drive
-   refused by another declaration's unbounded quantifier keeps the run's
-   failure. An unbounded observation is the exception: its body carries the
-   non-enumerable quantifier. Its drive takes the named skip row even when
-   the source line is shared with a sibling declaration.
-   A refusal location inside two candidate spans is ambiguous: the
-   accounting fallback awards no row, and the run states the ambiguity and
-   keeps its failure. The row is an info finding and never
-   fails the run.
-   The run's summary counts the skip rows. A skip row alone leaves the
-   run at exit 0. Every other observation failure still fails the run.
-   An unbounded `observation` declaration that quint auto-checks at init
-   makes the init run fail with QNT501. The auditor records
-   `init observation auto-check skipped: unbounded quantifier, QNT501, <name>`
-   and proceeds to the auditor's own drives. Action coverage that cannot run
-   because of the same refusal records
-   `action coverage skipped: unbounded quantifier, QNT501, <name>`.
-   The init row uses the same location tie: the refusal location must fall
-   inside exactly one unit observation declaration's span, in the refusal's
-   own file. A location outside every observation span or inside two spans
-   fails closed. Any other init failure still fails the run, including a
-   QNT501 refusal that falls inside no `observation` declaration of the
-   audited unit.
-   Under 0.34 the init
-   runs drive `--no-invariant`,
-   so a failing auto-checked invariant of the audited unit is QL010's own
-   finding, never a false QL007. QL010 asks its own init run with the
-   auto-check enabled, independently of the witness candidates and of
-   `--invariant`, so a violated invariant of the audited unit is always a
-   named fail.
-6. The report prints, and the process exits 0, 1 or 2.
+1. quint-audit reads the specification file directly. If the file contains
+   text it cannot handle, it stops and reports exactly where the problem
+   is.
+2. It asks the quint tool to read the same file into a structured form.
+   If that step fails, quint-audit stops and says so.
+3. It checks the structured form for anything unexpected. It never
+   invents a missing piece, and anything it does not recognise is
+   reported, never ignored.
+4. It applies its built-in checks to each part of the specification.
+5. Some checks need to watch the specification run. In `full`
+   mode, quint-audit runs it several times and watches what happens. A
+   check passes only when it has watched a complete and successful run.
+   A check fails when it has watched the run fail. Anything else counts
+   as did-not-run, and a run that takes too long is never a pass.
+
+   Sometimes the tool underneath refuses to run part of the
+   specification, because that part describes something too large for it
+   to work through. When that happens, quint-audit does not guess and
+   does not hide it. The report gains a line naming the skipped part and
+   the reason. The remaining checks carry on, and the run still counts as
+   finished.
+
+   The skip note is attached carefully. quint-audit works out which part
+   of the file the refusal belongs to by reading the file's own text, not
+   by trusting a second-hand map. If a refusal could belong to two parts,
+   the note is withheld and the failure stands. A refusal in one file
+   never becomes a note about a different file. A skipped part never
+   turns a failing run into a passing one; it only adds the note.
+
+   The exact rules for when a part is skipped, and the report lines to
+   expect, are stated in the Boundaries section below. The exit code
+   tells a machine what happened: zero means the audit ran with no
+   failing findings, one means it found problems, two means it could not
+   run.
+
+6. Finally, the report prints, and the process exits 0, 1 or 2.
 
 ## Install
 
