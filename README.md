@@ -23,7 +23,8 @@ does not cover. The check names and the report rows follow the
 checklist, so the output reads familiarly to the Quint community. Every
 finding says where in the file it sits, how serious it is and what to do
 about it. The same output is available as a stable JSON file for
-automation.
+automation. The file-only checks run in about the time a parse takes.
+The run-driving checks take minutes.
 
 ## Why it exists
 
@@ -41,8 +42,8 @@ read the specification. quint-audit is a plain program: the same input
 always produces the same report. Its checking rules are themselves
 written as Quint specifications and tested. It follows how files
 reference each other, and it attributes each finding to the file that
-owns it. It runs in about the time a parse takes, which suits
-automation.
+owns it. The file-only checks run in about the time a parse takes, which
+suits automation. The run-driving checks take minutes.
 
 |  | `quint verify` | Quint Studio checks | quint-audit | LLM kit review |
 |---|---|---|---|---|
@@ -51,7 +52,7 @@ automation.
 | input | a typechecked spec | a spec built in Studio | any `.qnt` file | one `.qnt` file |
 | output | counterexample or no-violation-in-bounds | review notes in the editor | findings with spans, severities, exit codes, JSON | a review report with fixes, from model judgement |
 | where | CLI, local or CI | desktop app, GUI and terminal UI | CLI, designed for CI gates | an LLM agent, interactively |
-| cost | minutes to hours per spec | interactive | about the parse time per spec | model tokens, per spec |
+| cost | minutes to hours per spec | interactive | parse time for the file checks; minutes for the run checks | model tokens, per spec |
 
 The LLM review does more when a person drives it: it explores
 interactively, shows the state at a violation and suggests fixes.
@@ -97,7 +98,9 @@ replacement.
 ## Install
 
 The opam package is
-[`quint-audit`](https://github.com/ocaml/opam-repository/tree/master/packages/quint-audit):
+[`quint-audit`](https://github.com/ocaml/opam-repository/tree/master/packages/quint-audit).
+The opam repository carries version 0.2.2 today; the 0.3.0 submission is
+in progress:
 
 ```sh
 opam install quint-audit
@@ -187,11 +190,12 @@ violates the rules" from "the linter could not run".
 [`docs/report-schema.json`](docs/report-schema.json). The field names
 are fixed. The JSON lists every finding once and groups the same
 findings by the file that owns them, so the report's own counts
-reconcile. Two runs on the same input in `lint` mode produce identical
-JSON. In `full` mode the sampled findings vary between runs unless you
-fix the random seed. A skip note appears as an info finding and never
-changes the exit code. Automation should read the JSON, not the human
-text.
+reconcile. Two runs on the same input in `lint` mode produce the same
+findings and the same summary. The recorded parse time varies between
+runs; it is a wall-clock measurement. In `full` mode the sampled
+findings vary between runs unless you fix the random seed. A skip note
+appears as an info finding and never changes the exit code. Automation
+should read the JSON, not the human text.
 
 ## CI example
 
@@ -313,7 +317,7 @@ recognises every row. The ids are stable and never renumbered: `QLnnn`
 for the checklist baseline, `QPnnn` for the production-pitfall
 additions.
 
-### IR checks (run by `lint`)
+### The file-structure checks (run by `lint`)
 
 | id | detects | provenance | default severity | how to fix |
 |---|---|---|---|---|
@@ -324,8 +328,8 @@ additions.
 | QL008 | a leaf action that does not assign every var a primed value | LLM kit checklist | warn | add the suggested stutter `x' = x.` |
 | QL009 | a module with no `step`; a step body that is not an `any` composition of action calls; an action not reachable from `step` | LLM kit checklist | warn | `action step = any { ... }`; add missing actions to the step branches |
 | QP001 | property bodies that are constant `false` or constant `true` (void property), decided by a truth-table classification; an unclassifiable body is an `info` coverage gap | production pitfalls | fail | remove the contradiction; assert something that can fail |
-| QP002 | a `pure def` or `pure val` that reads a state variable. The audit's classification rule is reads-a-parameter, and it reads the parse IR; quint's typechecker rejection of the parameterised shapes (QNT200) is an upstream fact, not this check's basis. The nullary `pure def` shape typechecks on 0.33.1, and this check catches it early, on parse-only input. Parameterised `val` and `pure val` are QNT200-rejected upstream while the audit admits them as QP001 subjects: a parse-only class, recor...
-| QP005 | coverage rows: every declaration no property check asks is disclosed as an `info` row with a null `owner` - a gated property qualifier that reads a parameter (`pure def`, `invariant`, `observation`), a non-property qualifier (`run`, a plain `def`, `action`), an unknown qualifier, a never-seen declaration kind. Never affects the exit code; the row claims no ownership (the ownership rule) | the coverage contract (spec/irdecode.qnt) | info | give the class an owning property check, or acc...
+| QP002 | a `pure def` or `pure val` that reads a state variable. The audit's classification rule is reads-a-parameter, and it reads the parse IR; quint's typechecker rejection of the parameterised shapes (QNT200) is an upstream fact, not this check's basis. The nullary `pure def` shape typechecks on 0.33.1, and this check catches it early, on parse-only input. Parameterised `val` and `pure val` are QNT200-rejected upstream while the audit admits them as QP001 subjects: a parse-only class, recorded in the declaration disposition map in `spec/README.md` | production pitfalls | fail | make it a non-pure def or pass the value as a parameter; for a `pure val`, drop `pure` or remove the state read |
+| QP005 | coverage rows: every declaration no property check asks is disclosed as an `info` row with a null `owner` - a gated property qualifier that reads a parameter (`pure def`, `invariant`, `observation`), a non-property qualifier (`run`, a plain `def`, `action`), an unknown qualifier, a never-seen declaration kind. Never affects the exit code; the row claims no ownership (the ownership rule) | the coverage contract (spec/irdecode.qnt) | info | give the class an owning property check, or accept the note as the accurate statement that nothing checks it yet |
 
 QL009 follows the calls an action makes. A step must be able to reach
 every action, and the checker follows those links, including through
@@ -357,8 +361,9 @@ a zero is never read as proof of a dead witness.
 - QL004's per-action witness verdict: witness presence and dead-witness
   detection ship now. The per-action mapping is deferred (see Scope
   limits).
-- QP004 (a `val` after the module's closing brace): needs a source
-  text scan. Deferred to v0.1.1.
+- QP004 (a `val` after the module's closing brace): needs a capability
+  the tool does not have yet, reading the file's own text layout.
+  Deferred, with no target release. The id stays reserved.
 - QP006-QP011: six invocation, verify and environment properties,
   deferred: they need `quint verify`, the typechecker or the source
   text, not the parse IR. QP003 (forward references) is
@@ -413,8 +418,9 @@ missing rows; they are recorded as owed here and in
   proxy.
 - **Cross-file analysis is bounded.** A reference resolved through an
   import is outside the model. The checks read each module on its own.
-- **Non-ASCII input is refused.** The correction layer is a named
-  non-goal until it is designed.
+- **Non-ASCII input is refused as it stands.** The tool does not attempt
+  to fix or rewrite such input. That is a decision, not an omission: a
+  silent fix could change what the specification means.
 - **The quint contract is structural.** A quint upgrade that keeps the
   structure the tool reads keeps working. A semantic change that keeps
   the structure is invisible; the version pin and the corpus sweep
