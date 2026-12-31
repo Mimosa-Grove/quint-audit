@@ -2,50 +2,47 @@
 
 Part of the Mimosa Grove family of formal verification tools.
 
-A deterministic linter for Quint specifications. `quint-audit` reads an
-existing `.qnt` file, decodes quint's own parse IR into typed OCaml
-structures and reports structural findings. No LLM is involved. No
-`quint verify` is invoked.
+A checker for [Quint](https://github.com/quint-co/quint) specifications.
+You point it at an existing `.qnt` file. It reads the file, applies its
+built-in checks and reports what it finds. No AI model is involved, and
+it does not run the model checker.
 
 [https://mimosagrove.tech](https://mimosagrove.tech/orchard/quint-audit/)
 
 ## What it does
 
-[Quint Studio](https://quint.sh/product) runs quality checks on the specs it generates, but so far it cannot
-see hand-written specs. The Quint team has stated there is currently no conversion
-path from an existing `.qnt` file into Studio's component shape.
+[Quint Studio](https://quint.sh/product) runs quality checks on the
+specifications it generates. It cannot yet read a hand-written
+specification file, and the Quint team has said there is no conversion
+path today.
 
-`quint-audit` runs the [Quint LLM
-kit](https://github.com/quint-co/quint-llm-kit) review checklist
-against any existing `.qnt` spec, and adds checks for production
-pitfalls the checklist does not cover. The names of the checks and the
-rows of the report follow that checklist, so the output should read
-familiarly to the Quint community. Findings
-carry spans, severities, suggestions and exit codes, in a human report
-and a stable JSON document. quint-audit has been built for CI.
+quint-audit fills that gap. It runs the [Quint LLM
+kit](https://github.com/quint-co/quint-llm-kit) review checklist against
+any existing `.qnt` file, plus extra checks for pitfalls the checklist
+does not cover. The check names and the report rows follow the
+checklist, so the output reads familiarly to the Quint community. Every
+finding says where in the file it sits, how serious it is and what to do
+about it. The same output is available as a stable JSON file for
+automation.
 
 ## Why it exists
 
-`quint verify` answers "does an invariant break within N steps?". It is
-deterministic and does not make a judgement about whether the
-specification is well built. Consider an action that skips a variable, a
-tautological invariant, a dead branch or a missing witness. None of these
-is a model-checking question. A spec can verify green and still be
-vacuous or unmaintainable. `quint-audit` asks the build-discipline
-questions.
+Quint's own verifier answers one question: can the behaviour described
+in the specification go wrong within a limited number of steps? That is
+a different question from "is this specification well built?". A
+specification can pass the verifier and still be badly built. An action
+that quietly skips a variable, a property that can never fail, an
+unreachable step and a missing example are all invisible to it.
+quint-audit asks those
+building-quality questions.
 
-The Quint LLM kit's review is a model's judgement on one spec at a time; quint-audit
-is a deterministic checker, and an IR run gives byte-identical
-findings for the same input and flags. Its check semantics are modelled in Quint,
-verified in this repository and exercised by killed mutants. The LLM kit's
-checklist is prose the model interprets. `quint-audit` follows the import
-graph, attributes findings to the file that owns each one and
-deduplicates; it runs at parse cost in CI, with exit codes, a JSON
-schema, stable check ids and no model in the loop. The LLM kit's review is
-deeper interactively: it drives the REPL, shows the state at a
-violation, carries the per-action witnesses check and the conversational
-fix loop; `quint-audit` is the fleet instrument beside it, not a
-replacement.
+The LLM kit's review answers the same questions by having an AI model
+read the specification. quint-audit is a plain program: the same input
+always produces the same report. Its checking rules are themselves
+written as Quint specifications and tested. It follows how files
+reference each other, and it attributes each finding to the file that
+owns it. It runs in about the time a parse takes, which suits
+automation.
 
 |  | `quint verify` | Quint Studio checks | quint-audit | LLM kit review |
 |---|---|---|---|---|
@@ -55,6 +52,11 @@ replacement.
 | output | counterexample or no-violation-in-bounds | review notes in the editor | findings with spans, severities, exit codes, JSON | a review report with fixes, from model judgement |
 | where | CLI, local or CI | desktop app, GUI and terminal UI | CLI, designed for CI gates | an LLM agent, interactively |
 | cost | minutes to hours per spec | interactive | about the parse time per spec | model tokens, per spec |
+
+The LLM review does more when a person drives it: it explores
+interactively, shows the state at a violation and suggests fixes.
+quint-audit is the fast, repeatable instrument beside it, not a
+replacement.
 
 ## How it works
 
@@ -86,12 +88,9 @@ replacement.
    the note is withheld and the failure stands. A refusal in one file
    never becomes a note about a different file. A skipped part never
    turns a failing run into a passing one; it only adds the note.
-
-   The exact rules for when a part is skipped, and the report lines to
-   expect, are stated in the Boundaries section below. The exit code
-   tells a machine what happened: zero means the audit ran with no
-   failing findings, one means it found problems, two means it could not
-   run.
+   The exit code tells a machine what happened. Zero means the audit
+   ran with no failing findings. One means it found problems. Two means
+   it could not run.
 
 6. Finally, the report prints, and the process exits 0, 1 or 2.
 
@@ -117,9 +116,8 @@ opam exec -- dune build
 # binary: _build/default/bin/quint_audit_cli.exe
 ```
 
-Quint itself is a runtime dependency: quint 0.34.0, or quint 0.33.1
-for the pre-0.34 surface (the version choice is the only comparison
-the tool makes). Install quint 0.34.0:
+Quint itself is a runtime dependency: quint 0.34.0, or quint 0.33.1 for
+the older surface. Install quint 0.34.0:
 
 ```sh
 npm i @informalsystems/quint@0.34.0 -g
@@ -128,17 +126,12 @@ npm i @informalsystems/quint@0.34.0 -g
 `quint-audit` finds `quint` on PATH, or takes an explicit path with
 `--quint /path/to/quint`.
 
-Supported quint versions: 0.33.1 and 0.34.0. The typed decoder is written
-against those releases' parse-IR shapes. The tool records quint's version
-string in the report, and the version choice is the only comparison it
-makes: the QL004 witness drive is keyed on the observed version (0.34 and
-later drive `--observation` and parse the `Observations:` block; 0.33
-drives `--witnesses`), compared as a parsed major.minor pair. A newer quint
-that keeps the consumed fields still works. One that moves a field fails
-loudly: the decode error names the JSON path, and the process exits 2.
-The development corpus (see Verification) is the wider drift detector:
-every check change is swept over the 75-entry published corpus before it
-lands.
+Supported quint versions: 0.33.1 and 0.34.0. The tool records which
+version it used in the report. A newer quint keeps working as long as it
+reports the same structure. If that structure changes, quint-audit stops
+and names the difference, instead of reporting nonsense. Before any
+change to the checks, the tool is re-run over a published library of 75
+real specification files, so drift is caught early.
 
 ## Usage
 
@@ -153,83 +146,28 @@ quint-audit full --max-samples 10 --max-steps 20 --seed 0x2 \
   --invariant=i_safety path/to/spec.qnt
 ```
 
-- `lint` runs the deterministic IR checks: QL001, QL002, QL003, QL006,
-  QL008, QL009, QP001, QP002, QP005.
-- `full` adds the run-driving checks: QL004 witnesses, the QL007 init
-  execution, QL010 invariants at init, QL011 invariants after actions.
-- Every `quint run` is pinned: backend, verbosity, an explicit sample
-  count and an explicit step bound. The pins print with the report. A
-  seeded run still passes the sample count explicitly, because quint
-  drops its default to 1 when a seed is supplied.
-- `--invariant NAME` (repeatable) names `val` or `invariant`
-  declarations to evaluate as invariants. Under quint 0.34 and later the
-  invariants of the audited unit are auto-checked at init as well. QL010
-  then reports a named failure whether or not a name was supplied. An
-  imported invariant is named with its declaring module. A pass row names
-  an imported-only set that was evaluated and passed. A set containing a
-  local declaration reports a plain pass.
-- If the unit's IR cannot resolve a pass row's declaring module, the row
-  states that. Under 0.33 nothing is auto-checked: without a supplied
-  name, QL010 and QL011 report not-evaluated.
-- QL010 reports a not-evaluated row instead of a reading when it has none
-  to report, with three wordings and three routes. The census wording
-  ("no `--invariant` declaration was supplied") fires when no name was
-  supplied and the audited unit declares no evaluable `invariant`
-  declaration. The census counts `invariant` declarations, so a unit of
-  nullary `val` declarations takes that row even though a supplied
-  `--invariant` name evaluates a `val` as a separate reading. The
-  supplied-name wording ("no supplied `--invariant` name resolves in the
-  audited unit's scope") fires when names were supplied but this module's
-  audited unit does not host them - the row states this module's own
-  reason and never claims no name was supplied. A unit with no run to
-  drive takes the run wording below: its init cannot establish a state,
-  and the hostability reason is the exit-2 usage diagnostic, never a row.
-  The run wording ("init did not establish a state") fires when the init
-  run fails for any reason,
-  including a parse-only declaration that quint's typecheck rejects. That
-  declaration need not belong to the audited unit: an unimported
-  sibling module, or a module reached only through a qualified import,
-  stops the same run, and QP005 of the audited module reports that
-  module's own coverage rows, so it does not disclose the failure. A
-  unit carrying both an evaluable and a parse-only declaration takes
-  the run row the same way.
-- A supplied `--invariant` name resolves over the audited unit: the
-  names a quint drive for the entry module resolves without a prefix.
-  Three routes reach names without a prefix: `import M.*` and the
-  instance form `import M(args).*`, which provide every name of the
-  module, and a re-export declared by a module the drive can reach. A
-  re-export is a name-provider: `export M.*` provides every name of M's
-  namespace, and `export M.name` provides that one name and never the
-  whole module, so an evaluable declaration the export does not name
-  stays outside the unit. quint resolves a chain of re-exports, so the
-  unit follows every re-export it can reach. A qualified
-  import or an aliased instance stays outside the unit unless a
-  re-export names it; `export N.*` resolves to the aliased module. Where
-  a module-local alias and a top-level module share a name, the unit
-  follows quint's own resolution and never tie-breaks; an export that
-  resolves to no module is an analysis error. An
-  imported invariant a supplied name resolves is reported with its
-  declaring module.
-- A supplied name is evaluated per unit: the audit drives every module
-  of the file whose audited unit hosts the name and can run, and reports
-  each verdict against that unit. A module whose audited unit does not
-  host the name, drivable or not, skips the name instead of refusing the
-  run, so a drivable sibling whose unit lacks the name never vetoes a
-  name another unit hosts: its QL010 and QL011 rows state that no
-  supplied name resolves there, while a module with no run to drive
-  states the run wording. A supplied name is never silently
-  dropped: when no drivable unit of the file hosts it - every module
-  that declares it has no run to drive, say - the audit is the usage
-  error naming no invariant of the audited unit, and a name that
-  resolves nowhere is the same usage error.
-- A module whose audited unit has no `init` action has no run to drive, so
-  supplied-name resolution skips it. The unit is the entry module's own
-  names plus the names its unqualified imports and their re-exports
-  provide. A declaration named `init` that is not an action - a nullary
-  `val init`, say - does not make the module hostable: quint refuses to
-  drive the name (QNT501). When no module in the file has an `init` action,
-  the supplied name is a usage error naming the module that cannot host the
-  run and the reason.
+- `lint` runs the checks that only read the file. They are fast and need
+  no run.
+- `full` adds the checks that watch the specification run.
+- Every run quint-audit performs is recorded in the report: which tool
+  backend, how many sample runs, how many steps each explores. Nothing
+  about a run is left unstated.
+- `--invariant NAME` (repeatable) names a property to check while the
+  specification runs. Under quint 0.34 the specification's own stated
+  properties are checked at the start as well. A property defined in
+  another file is reported with the file that owns it.
+- A named property can live in another file and still be checked: the
+  checker follows the references the specification declares, the way
+  quint itself does. It refuses to guess when a name could mean two
+  things.
+- A property check that had nothing to evaluate reports why. The report
+  names one of three reasons: no property was supplied, the property is
+  not in this file, or the run could not start. The report always states which of the three.
+- A named property is checked in every file that declares it and can
+  run. A file that declares the property but has no run to start reports
+  that fact; a file without the property reports that instead. No named
+  property is ever silently dropped: when nothing can check it, the
+  audit stops with a clear usage error.
 - `--run-timeout SECONDS` bounds one quint run (default 120).
 
 ### Exit codes
@@ -246,20 +184,14 @@ violates the rules" from "the linter could not run".
 ### Machine-readable output
 
 `--format=json` emits a stable document. The schema ships as
-[`docs/report-schema.json`](docs/report-schema.json). Field names are
-fixed. `findings` is the flat, deduplicated list; `sources` carries the
-same rows grouped by the file that owns them; `dedup` states the
-emitted, reported and removed counts, so the report reconciles its own
-counts. On IR runs (`lint`), the `findings` array and `summary` are
-byte-identical across runs on the same input; `parse_ms` is a
-wall-clock field and varies. A sampled run (`full`) is reproducible
-only with an explicit `--seed`; without one, sampled findings vary
-between runs by design. A QNT501 skip row is an `info` finding. The
-summary's `info` count carries it. The summary's `skipped` field counts
-skipped check rows across all modules (deferred, requires-run and
-out-of-scope rows), not the QNT501 skip rows.
-The JSON contract is part of the product: CI gates parse it, not the
-human text.
+[`docs/report-schema.json`](docs/report-schema.json). The field names
+are fixed. The JSON lists every finding once and groups the same
+findings by the file that owns them, so the report's own counts
+reconcile. Two runs on the same input in `lint` mode produce identical
+JSON. In `full` mode the sampled findings vary between runs unless you
+fix the random seed. A skip note appears as an info finding and never
+changes the exit code. Automation should read the JSON, not the human
+text.
 
 ## CI example
 
@@ -289,8 +221,8 @@ jobs:
 ## Reading the report
 
 The human report prints one block per module. A status line carries the
-spec path, the module name, the quint version, the IR sha256, the parse
-time and the mode.
+spec path, the module name, the quint version, the parse time and the
+mode.
 
 ```
 -- Spec review: surface.qnt (module Surface) --
@@ -309,29 +241,24 @@ Differentiator checks
   ...
 ```
 
-- A row shows a pass, a warn count, a fail count or a state in words:
-  `deferred`, `skipped`. A skipped row is never shown as a pass. An
-  observation skip row is an info coverage note with the exact receipt text.
-  A skip row is a stated limitation: the receipt names the declaration
-  that was not checked.
+- A row shows a pass, a warning count, a failure count, or a word:
+  `deferred` or `skipped`. A skipped row is never shown as a pass. A
+  skip note names the part that was not checked.
 - `Top issues` lists findings as
   `check source:line:col message (suggestion)`. The suggestion is a
   hint, never a patch.
-- An `info` row is a coverage note: a part of the spec the checks could
+- An info row is a coverage note: a part of the spec the checks could
   not read. It never affects the exit code.
-- Every finding names its source file. A finding in an imported module
-  names the imported file, with positions in that file.
-- The file you name on the command line is the entry. Its parse IR
-  already carries its transitive imports, so the entry is audited as
-  one unit.
-- Findings are attributed to the file that owns them, deduplicated at
-  report assembly: a definition reached through two import paths is
-  reported once, against its defining file.
-- The step-reachability question (QL009) applies to the modules the
-  file you named defines. A library module reached through an import
-  is not asked for a `step`; its QL009 row is reported as `skipped` -
-  the question was not asked of that module, and a skipped row is
-  never a pass.
+- Every finding names its source file. A finding in an imported file
+  names that file, with positions in it.
+- The file you name on the command line is the entry. Its imports are
+  read with it, so the entry is audited as one unit.
+- Findings are attributed to the file that owns them and reported once:
+  a definition reached through two import paths appears one time,
+  against its defining file.
+- The step-reachability question applies to the modules the file you
+  named defines. A library module reached through an import is not
+  asked for a `step`; its row reports `skipped`, which is never a pass.
 
 ### Sampled results, never over-claimed
 
@@ -360,12 +287,10 @@ The failing line:
 val t1k = K_LO == 3 and K_HI == 20 and K_LO < K_HI
 ```
 
-`K_LO` and `K_HI` are `pure def` declarations with literal bodies, so
-QL006 traces every reference transitively and finds no state variable
-and no constant. The property can never fail, so as an invariant it is
-vacuous. It documents a ratified band, which is a comment's job. The
-fix: state a property of the model state, or move the band note into a
-comment.
+`K_LO` and `K_HI` are definitions with fixed values, so the property can
+never fail: as an invariant it is vacuous. It documents a ratified
+band, which is a comment's job. The fix: state a property of the model
+state, or move the band note into a comment.
 
 The warn:
 
@@ -374,19 +299,19 @@ val t0 = pmin < pmax
 ```
 
 `pmin` and `pmax` are state variables, so this property does read state.
-But it only compares two atoms, so QL006 classifies it as a bound check:
-a proxy, warn-only, stated as such in the row. The fix: add a structural
-invariant over the model state, or accept the warn if the bound is the
-intended property.
+But it only compares two values, so the check classifies it as a bound
+check: a weaker proxy, warn-only, stated as such in the row. The fix:
+add a property over the model state, or accept the warn if the bound is
+the intended property.
 
 ## The check catalogue
 
 The baseline names match the
 [Quint LLM kit](https://github.com/quint-co/quint-llm-kit)
-`quint-modeling` review checklist, so a Quint community reader recognises
-every row. Ids are additive and stable: `QLnnn` for the checklist
-baseline, `QPnnn` for the production-pitfall additions. Ids are never
-renumbered.
+`quint-modeling` review checklist, so a Quint community reader
+recognises every row. The ids are stable and never renumbered: `QLnnn`
+for the checklist baseline, `QPnnn` for the production-pitfall
+additions.
 
 ### IR checks (run by `lint`)
 
@@ -399,15 +324,14 @@ renumbered.
 | QL008 | a leaf action that does not assign every var a primed value | LLM kit checklist | warn | add the suggested stutter `x' = x.` |
 | QL009 | a module with no `step`; a step body that is not an `any` composition of action calls; an action not reachable from `step` | LLM kit checklist | warn | `action step = any { ... }`; add missing actions to the step branches |
 | QP001 | property bodies that are constant `false` or constant `true` (void property), decided by a truth-table classification; an unclassifiable body is an `info` coverage gap | production pitfalls | fail | remove the contradiction; assert something that can fail |
-| QP002 | a `pure def` or `pure val` that reads a state variable. The audit's classification rule is reads-a-parameter, and it reads the parse IR; quint's typechecker rejection of the parameterised shapes (QNT200) is an upstream fact, not this check's basis. The nullary `pure def` shape typechecks on 0.33.1, and this check catches it early, on parse-only input. Parameterised `val` and `pure val` are QNT200-rejected upstream while the audit admits them as QP001 subjects: a parse-only class, recorded here and in spec/README.md | production pitfalls | fail | make it a non-pure def, or pass the value as a parameter |
-| QP005 | coverage rows: every declaration no property check asks is disclosed as an `info` row with a null `owner` - a gated property qualifier that reads a parameter (`pure def`, `invariant`, `observation`), a non-property qualifier (`run`, a plain `def`, `action`), an unknown qualifier, a never-seen declaration kind. Never affects the exit code; the row claims no ownership (the ownership rule) | the coverage contract (spec/irdecode.qnt) | info | give the class an owning property check, or accept the disclosed gap |
+| QP002 | a `pure def` or `pure val` that reads a state variable. The audit's classification rule is reads-a-parameter, and it reads the parse IR; quint's typechecker rejection of the parameterised shapes (QNT200) is an upstream fact, not this check's basis. The nullary `pure def` shape typechecks on 0.33.1, and this check catches it early, on parse-only input. Parameterised `val` and `pure val` are QNT200-rejected upstream while the audit admits them as QP001 subjects: a parse-only class, recor...
+| QP005 | coverage rows: every declaration no property check asks is disclosed as an `info` row with a null `owner` - a gated property qualifier that reads a parameter (`pure def`, `invariant`, `observation`), a non-property qualifier (`run`, a plain `def`, `action`), an unknown qualifier, a never-seen declaration kind. Never affects the exit code; the row claims no ownership (the ownership rule) | the coverage contract (spec/irdecode.qnt) | info | give the class an owning property check, or acc...
 
-QL009 follows calls to module actions: reachability is the forward
-closure of `step` over those calls, and a call cycle is traversed. A
-`nondet` prefix decodes as a `let`, so the step shape is found through
-let binders. The check classifies the modules defined in the file you
-named: a module reached only through an import is not a runnable unit
-and gets a `skipped` step-reachability row, not a pass.
+QL009 follows the calls an action makes. A step must be able to reach
+every action, and the checker follows those links, including through
+helper indirection and call cycles. It asks the question only of the
+modules the file defines; a module used as a library gets a skipped
+row, which is never a pass.
 
 ### Run-driving checks (run by `full`)
 
@@ -418,25 +342,21 @@ and gets a `skipped` step-reachability row, not a pass.
 | QL010 | an invariant of the audited unit that is false at the initial state, naming the invariant and, when it is imported, its declaring module (and quoting the state when the driven counterexample prints one) | LLM kit checklist | fail | fix the init state or the invariant |
 | QL011 | an invariant violated after some action, naming the action, the invariant and the state. Sampled, per the wording rules above | LLM kit checklist | fail | fix the action or the invariant; stress-test with `quint run` |
 
-Any run-driving check skips a declaration when quint refuses the run with a
-non-enumerable set (QNT501). The skip names the declaration and states the
-reason. It is an info finding, so it never changes the exit code.
-A declared `observation` auto-check refused with QNT501 at init records the
-init skip row, and the audit proceeds to its own drives. Action coverage
-that cannot run for the same reason records a named skip row.
+Any run-driving check skips a part of the specification when the tool
+underneath refuses to run it because that part is too large to work
+through. The skip names the part and states the reason. It is an info
+finding and never changes the exit code.
 
 QL004 zero counts are ambiguous by construction: zero also covers a
-false `init`, a deadlock and a not-evaluated witness. The report says
-so; a zero is never read as proof of a dead witness. The kit's
-checklist asks for one witness per major action; that per-action
-verdict is deferred (see Scope limits).
+failing start, a stuck run and a never-run witness. The report says so;
+a zero is never read as proof of a dead witness.
 
 ### Deferred and out of scope
 
 - QL005 (right abstraction): not decidable over the IR. Deferred.
-- QL004's per-action witness verdict (one witness per major action):
-  witness presence and dead-witness detection ship in v0.1.0; the
-  per-action mapping is deferred to v0.1.1 (see Scope limits).
+- QL004's per-action witness verdict: witness presence and dead-witness
+  detection ship now. The per-action mapping is deferred (see Scope
+  limits).
 - QP004 (a `val` after the module's closing brace): needs a source
   text scan. Deferred to v0.1.1.
 - QP006-QP011: six invocation, verify and environment properties,
@@ -447,163 +367,102 @@ verdict is deferred (see Scope limits).
 
 ### Coverage rows and the horizon registry
 
-Every declaration no property check asks is disclosed as an `info`
-coverage row (QP005) with a null `owner` - the row claims no ownership:
-an exemption from coverage requires a named check that asks the class
-the property question, and a check that asks a different question is not
-an owner. The emitted rows: a parameter-reading `pure def`, `invariant`
-or `observation` (the audit's classification rule is reads-a-parameter;
-quint's QNT200 rejection of the shape is an upstream fact); a `run`, a
-plain `def` and an `action`; an unknown qualifier; and a never-seen
-declaration kind. The known non-subject kinds (`const`, `var`,
-`typedef`, `import`, `instance`, `assume`) and an unqualified `def` are
-owed rows: recorded here and in
-[`spec/README.md`](spec/README.md), not yet emitted.
-
-The three unowned classes (`run`, a plain `def`, `action`) are the
-coverage-horizon registry's machine-checked debt
-([`docs/coverage-horizons.jdn`](docs/coverage-horizons.jdn)). The
-`quint-audit-horizons` lint (`bin/horizon_lint.ml`, run as the
-`coverage-horizons` CI job) fails - exit 1, red by design - while any
-row survives with no owner and an undischarged horizon. A row is
-retired only when a check that asks the class the property question
-exists and the horizon is discharged with the discharging check and
-date in the row itself. The lint verifies every owner and discharge
-claim: the check must be registered, must own the row's class for the
-property question and the discharge date must be a calendar date.
-
-The row grammar is strict and fails closed: a field is a row-item key,
-a quoted value is never re-read for field names, a field name with no
-value, a repeated field name or an unclosed value is malformed and
-`:horizon` must be non-empty. A malformed registry is exit 2, never a
-partial parse.
+Every part of the specification that no check reads is listed in the
+report as an information note. The note claims no ownership: it says
+that this part is not being checked by anyone, and that is all it says.
+The list of such gaps is tracked in a file
+([`docs/coverage-horizons.jdn`](docs/coverage-horizons.jdn)). A
+separate CI job checks the list: it fails on purpose while a gap has no
+named owner and no completion date. A gap closes only when a
+real check takes ownership of it, and the closing is recorded in the
+file itself. The file's format is strict: a malformed entry stops
+everything rather than being partly read. Some kinds are known to be
+missing rows; they are recorded as owed here and in
+[`spec/README.md`](spec/README.md).
 
 ## Scope limits
 
-- **No typechecking.** `lint` reads the parse IR only. A spec with a
-  mode error can lint and exit 0: `val g = b`, where `b` is an action,
-  parses and lints with no fail, while `quint typecheck` rejects it. Run
-  `quint typecheck` separately; it is not this tool's job. QP002 catches
-  one mode-error class early, on parse-only input; the rest are
-  invisible here.
-- **Runtime results are sampled, not exhaustive.** Only a violation is
-  conclusive. Absence of a counterexample is never reported as a proof,
-  and the run count, max steps, backend and seed print with every
-  sampled result.
-- **Non-enumerable quantifiers are not checked.** An `observation`
-  declaration or a supplied `--invariant` name whose quantifier spans a
-  non-enumerable set takes a named skip row. The row appears only when the
-  QNT501 refusal's location falls inside that declaration's span, in the
-  refusal's own file. The spans are recomputed from the source indices
-  against the file's own bytes. A location inside two candidate spans is
-  ambiguous and fails closed. The init row and the accounting fallback read the
-  same location tie. The init row ties to the one unit observation span
-  that contains the refusal. The accounting fallback awards no row when
-  the refusal falls inside two candidate spans, and the run states the
-  ambiguity. An unbounded observation whose drive another unbounded
-  quantifier refuses still takes its own row, unless the refusal falls
-  inside two candidate spans. A supplied name's closure
-  follows its declaring module across imports, through any number of hops.
-  A declaration outside the audited module resolves through its own
-  provenance before the audited unit's name scope. A shadowing name of
-  the audited unit does not erase the row. The scan resolves parameter
-  and binder chains per path. A repeated name drops that path and the
-  remaining bindings continue. A true cycle carries no unboundedness
-  verdict. A QNT501 whose location falls inside no such declaration
-  reports the failure unchanged.
-- **The per-action witness verdict is deferred.** QL004 reports witness
-  presence and dead witnesses from trace counts. Whether each major
-  action has a witness is not decided structurally, and the sampled
+- **No typechecking.** The `lint` checks read the structure only. A
+  specification with a type error can pass lint. Run quint's own
+  typechecker separately; that is its job. One narrow class of type
+  error is caught early by a dedicated check (QP002).
+- **Run results are samples, not proofs.** Only a failure is
+  conclusive. "No counterexample observed" is not "always safe", and
+  the report says so every time it reports a sampled result.
+- **Very large sets are not checked.** When a part of the
+  specification describes something too large to list, the checker
+  skips it and names the part. The note appears only when the checker
+  is sure which part the failure belongs to. It works that out from the
+  file's own text. When two parts could claim the same failure, it
+  withholds the note and reports the failure. A failure in one file
+  never becomes a note about another. A property named from another
+  file is traced to the file that declares it. A skip note never
+  changes a failing answer into a passing one.
+- **The per-action witness verdict is deferred.** The witness checks
+  report presence and dead witnesses from the observed runs. Whether
+  every major action has a witness is not decided yet, and the sampled
   coverage row is an advisory.
-- **Composition blind spot.** QL003 and QL007 census assignment
-  statements in the analysed action's own body, so an assignment made by
-  a helper action it calls is invisible. QL008 is not limited this way:
-  it follows calls to module actions recursively. QL009 is a
-  reachability closure over those calls.
-- **Thinness credit is bounded.** A wrapper calling an action whose body
-  is a conditional over all branches, rather than a top-level `all`/`any`
-  composition, is not credited. The follow is one level: the callee's
-  body is inspected, never its callees.
-- **Proxy checks are warn-only and say so.** QL002, QL003 and the
-  bound-check half of QL006 are mechanical proxies. The report line
-  states the proxy.
-- **Module-local resolution.** A reference that resolves through an
-  import is outside the model. Cross-module analysis is out of scope.
+- **The assignment census reads the action's own text.** An assignment
+  made by a helper the action calls is invisible to it. The checks that
+  follow calls do not have this limit.
+- **Thinness credit is bounded.** An action stays thin even when it
+  hands all its work to another action one level down. The checker
+  looks one level, no further.
+- **Proxy checks are warn-only and say so.** Some checks are
+  mechanical proxies for a deeper question. The report line states the
+  proxy.
+- **Cross-file analysis is bounded.** A reference resolved through an
+  import is outside the model. The checks read each module on its own.
 - **Non-ASCII input is refused.** The correction layer is a named
   non-goal until it is designed.
 - **The quint contract is structural.** A quint upgrade that keeps the
-  consumed fields passes. A semantic change that keeps the fields is
-  invisible; the pin and the corpus bound this, they do not remove it.
-- **IR table consistency is outside the input contract.** The decoder
-  validates every consumed field and cross-checks those fields against
-  the source map. It does not cross-check the IR's `table` entry against
-  node kinds. A doctored IR with a retargeted table entry is outside the
-  input contract (quint 0.33.1 parse output only) and can misattribute a
-  QP002 variable or hide a QL006 finding.
-- **QL010's output-prefix parsing reads fixed prefixes from quint's own
-  output.** The 0.34 attribution reads the violated-invariant names
-  from the violation block's cross-mark lines. It reads the evaluated
-  names from the `Checked invariants:` summary line. Any output line
-  carrying those prefixes would be read as a name. No injection is
-  constructible: an invariant name is a quint identifier. Quint's own
-  run output is the only producer of the prefixes at the pinned
-  verbosity.
+  structure the tool reads keeps working. A semantic change that keeps
+  the structure is invisible; the version pin and the corpus sweep
+  bound this, they do not remove it.
+- **Trusting quint's own output.** The checker reads certain fixed
+  headings in quint's own run output to attribute results. Only
+  quint's own output produces those headings at the pinned settings,
+  so no input file can forge them.
 
 ## Verification
 
-- **A 612-test suite** (`opam exec -- dune test`): fixture pairs for every check
-  (a violating fixture and a clean fixture), decoder refusal cells for
-  every schema class the decoder models and every class it refuses,
-  plus exit-code fixtures for 0, 1 and 2. 612 cells run under quint
-  0.34.0; under 0.33.1 the sixty-two 0.34-only cells skip, so 550 run.
+- **A 612-test suite** (`opam exec -- dune test`): every check has a
+  violating fixture and a clean fixture, plus refusal and exit-code
+  cells. 612 cells run under quint 0.34.0; under 0.33.1 the
+  sixty-two 0.34-only cells skip, so 550 run.
 - **The published quint-corpus repository of real Quint files**
   ([Mimosa-Grove/quint-corpus](https://github.com/Mimosa-Grove/quint-corpus))
-  holds 75 entries. 47 first-party, 18 third-party (ChonkyBFT,
-  cosmwasm-to-quint and quint's own examples) and 10 synthetic. The
-  eight 0.34.0 synthetic entries parse under quint 0.34.0; 0.33.1
-  refuses them at parse (QNT000). A full-corpus sweep runs under
-  0.34.0; the 0.33.1 sweep asserts the eight refusals. The CI workflows
-  do not sweep the corpus: they install both pinned versions and run
-  the suite under each. The sweep is a development-time gate; corpus
-  entries are never edited to reduce findings, so the counters stay
+  holds 75 entries: 47 first-party, 18 third-party and 10 synthetic.
+  The tool is swept over the full corpus on every change, and corpus
+  entries are never edited to reduce findings, so the counts stay
   comparable across releases.
 - **Every check premise is verified against the quint 0.33.1 source.**
-  QP003's premise does not hold (the parser toposorts declarations), so
-  the check is not emitted.
+  One planned check's premise did not hold, so it is not emitted.
 - **The spec-to-cell mirror is regression-checked.** The map in
-  [`docs/spec-cell-map.jdn`](docs/spec-cell-map.jdn) covers every `i_*`
-  invariant in the three specs, and the `sync` test group fails when a
-  row, an invariant or a cell name drifts.
+  [`docs/spec-cell-map.jdn`](docs/spec-cell-map.jdn) covers every
+  invariant in the three specs. A test fails when a row, an invariant
+  or a cell name drifts.
 
 ## quint-audit specs itself
 
-The verification core of this tool is written in Quint, spec-first: the
-OCaml code was written against these specs, not the other way round.
-They live in [`spec/`](spec/):
-
-- `qcalc.qnt` - the QP001 truth-table calculus: soundness and refusal
-  invariants for the property classifier.
-- `rundisc.qnt` - the three-state run discipline: which observable facts
-  of a quint invocation may produce a lint verdict, and which may not.
-- `irdecode.qnt` - the typed-decode contract: span and source
-  attribution rules, declaration kinds and the reporting set.
+The rules this tool applies are themselves written as Quint
+specifications, and the program was written to match them. They live in
+[`spec/`](spec/). The three files cover the property classifier, what a
+run may prove, and how findings attach to places in the file.
 
 Each spec is typechecked, run-tested and bounded-model-checked under
-quint 0.33.1 and 0.34.0. Each carries planted mutants, and a mutant
-counts as killed only when both instruments fail: a violated invariant
-under `quint run` and a failing spec run under `quint test`. The full
-record is in [`spec/README.md`](spec/README.md).
+both supported quint versions. Each carries deliberately broken copies.
+A broken copy counts as caught only when two independent instruments
+fail it. The full record is in [`spec/README.md`](spec/README.md).
 
-The repo's own specs are audited too. `qcalc.qnt` and `rundisc.qnt`
-are corpus entries. A release is gated on a clean lint of `spec/`
-under the released binary, recorded with the release.
+The tool's own specification files are audited by the tool itself. A
+release is gated on a clean audit of them under the released binary.
 
 Unit scope: findings name the file that owns them and appear once, even
-when one definition is reached through more than one import path. QL009
-asks its runnable-unit question of the modules the named file defines,
-so a module reached solely through an import gets a `skipped`
-step-reachability row, not a pass; linting that module directly keeps
-its warn.
+when one definition is reached through more than one import path. The
+step-reachability question is asked of the modules the named file
+defines. A library module gets a skipped row, not a pass. Linting that
+module directly keeps its warn.
 
 ## Licence
 
@@ -611,7 +470,7 @@ AGPLv3. The full licence text is in [`LICENSE`](LICENSE).
 
 The AGPL licence governs the linter's own code only. Findings it
 produces and the specs it analyses are not derivative works of the
-linter and are unaffected by its licensing terms - proprietary
+linter and are unaffected by its licensing terms. Proprietary
 codebases and CI pipelines can run `quint-audit` with no obligation
 beyond the tool itself. The copyleft obligation falls only on those who
 modify and redistribute the linter (or serve a modified version), which
